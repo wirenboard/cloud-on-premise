@@ -1,0 +1,325 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >-
+  Wiren Board Cloud on-premise: one EC2 instance with the product AMI, its own VPC (or your subnet),
+  encrypted data volume, Elastic IP and optional Route53 zone with the five DNS records.
+# СОБРАННЫЙ ФАЙЛ: не править руками. Источник — onprem.template.yaml + deploy/cloud-init, сборка — build.sh.
+
+Metadata:
+  AWS::CloudFormation::Interface:
+    ParameterGroups:
+      - Label: { default: Domain and administrator }
+        Parameters: [Domain, AdminEmail, HostedZoneId]
+      - Label: { default: Instance }
+        Parameters: [ImageId, InstanceType, DataDiskGb, KeyName]
+      - Label: { default: Network }
+        Parameters: [SshCidr, ExistingVpcId, ExistingSubnetId]
+    ParameterLabels:
+      Domain: { default: Domain name (you must be able to delegate it or edit its DNS) }
+      AdminEmail: { default: Administrator e-mail (login of the first user) }
+      HostedZoneId: { default: Existing Route53 hosted zone ID (empty = create a new zone) }
+      ImageId: { default: Product AMI (filled in by AWS Marketplace) }
+      InstanceType: { default: Instance type }
+      DataDiskGb: { default: "Data volume size, GiB" }
+      KeyName: { default: EC2 key pair for SSH (optional) }
+      SshCidr: { default: CIDR allowed to connect over SSH (no default; not 0.0.0.0/0) }
+      ExistingVpcId: { default: Existing VPC ID (empty = create a new VPC) }
+      ExistingSubnetId: { default: Existing public subnet ID (empty = create a new subnet) }
+
+Parameters:
+  ImageId:
+    Type: AWS::EC2::Image::Id
+    Description: AMI of the product. AWS Marketplace substitutes its own value.
+  Domain:
+    Type: String
+    Description: Domain the cloud will be served on, for example cloud.example.com
+    AllowedPattern: '^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$'
+    ConstraintDescription: lowercase domain name such as cloud.example.com
+  AdminEmail:
+    Type: String
+    Description: E-mail of the administrator account. A random password is generated on the instance (see Outputs).
+    # без кавычек, $ и обратных кавычек: значение попадает в shell-файл install.env внутри кавычек
+    AllowedPattern: '^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$'
+    ConstraintDescription: a valid e-mail address
+  HostedZoneId:
+    Type: String
+    Default: ""
+    Description: Hosted zone of Domain in your account. Leave empty to create a new zone (then delegate the domain to the NameServers from Outputs).
+    AllowedPattern: '^(Z[A-Z0-9]{5,31})?$'
+    ConstraintDescription: empty or a Route53 hosted zone ID such as Z0123456789ABC
+  InstanceType:
+    Type: String
+    Default: m6i.xlarge
+    AllowedValues: [m6i.large, m6i.xlarge, m6i.2xlarge, m6a.xlarge, m6a.2xlarge, m7i.xlarge, m7i.2xlarge]
+    Description: 4 vCPU / 16 GiB (m6i.xlarge) is the tested size.
+  DataDiskGb:
+    Type: Number
+    Default: 100
+    MinValue: 50
+    MaxValue: 16000
+    Description: Size of the encrypted volume with the database and files.
+  KeyName:
+    Type: String
+    Default: ""
+    Description: Name of an existing EC2 key pair for SSH access. Empty = no SSH login (use SSM Session Manager or recreate).
+    AllowedPattern: '^[ -~]{0,255}$'
+  SshCidr:
+    Type: String
+    Description: Source CIDR for SSH (port 22), for example your office address 203.0.113.7/32. 0.0.0.0/0 is rejected.
+    AllowedPattern: '^((25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])\.){3}(25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])/([0-9]|[12][0-9]|3[0-2])$'
+    ConstraintDescription: IPv4 CIDR such as 203.0.113.7/32
+  ExistingVpcId:
+    Type: String
+    Default: ""
+    Description: Use your own VPC. Must be set together with ExistingSubnetId; empty = create a new VPC.
+    AllowedPattern: '^(vpc-[0-9a-f]{8,17})?$'
+  ExistingSubnetId:
+    Type: String
+    Default: ""
+    Description: Public subnet (with a route to an internet gateway) in ExistingVpcId.
+    AllowedPattern: '^(subnet-[0-9a-f]{8,17})?$'
+
+Rules:
+  SshNotWorld:
+    Assertions:
+      - Assert: !Not [!Equals [!Ref SshCidr, "0.0.0.0/0"]]
+        AssertDescription: SSH must not be open to the whole internet.
+  VpcAndSubnetTogether:
+    Assertions:
+      - Assert: !Or
+          - !And [!Equals [!Ref ExistingVpcId, ""], !Equals [!Ref ExistingSubnetId, ""]]
+          - !And [!Not [!Equals [!Ref ExistingVpcId, ""]], !Not [!Equals [!Ref ExistingSubnetId, ""]]]
+        AssertDescription: Set ExistingVpcId and ExistingSubnetId together, or leave both empty.
+
+Conditions:
+  NewNetwork: !Equals [!Ref ExistingSubnetId, ""]
+  NewZone: !Equals [!Ref HostedZoneId, ""]
+  HasKey: !Not [!Equals [!Ref KeyName, ""]]
+
+Resources:
+  # ---- Network: own VPC, no dependence on a specific Availability Zone ----
+  Vpc:
+    Type: AWS::EC2::VPC
+    Condition: NewNetwork
+    Properties:
+      CidrBlock: 10.77.0.0/16
+      EnableDnsSupport: true
+      EnableDnsHostnames: true
+      Tags: [{ Key: Name, Value: !Sub "${AWS::StackName}-vpc" }]
+  Igw:
+    Type: AWS::EC2::InternetGateway
+    Condition: NewNetwork
+    Properties:
+      Tags: [{ Key: Name, Value: !Sub "${AWS::StackName}-igw" }]
+  IgwAttach:
+    Type: AWS::EC2::VPCGatewayAttachment
+    Condition: NewNetwork
+    Properties: { VpcId: !Ref Vpc, InternetGatewayId: !Ref Igw }
+  Subnet:
+    Type: AWS::EC2::Subnet
+    Condition: NewNetwork
+    Properties:
+      VpcId: !Ref Vpc
+      CidrBlock: 10.77.0.0/24
+      AvailabilityZone: !Select [0, !GetAZs ""]
+      Tags: [{ Key: Name, Value: !Sub "${AWS::StackName}-subnet" }]
+  RouteTable:
+    Type: AWS::EC2::RouteTable
+    Condition: NewNetwork
+    Properties:
+      VpcId: !Ref Vpc
+      Tags: [{ Key: Name, Value: !Sub "${AWS::StackName}-rt" }]
+  DefaultRoute:
+    Type: AWS::EC2::Route
+    Condition: NewNetwork
+    DependsOn: IgwAttach
+    Properties: { RouteTableId: !Ref RouteTable, DestinationCidrBlock: 0.0.0.0/0, GatewayId: !Ref Igw }
+  SubnetRouteTable:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Condition: NewNetwork
+    Properties: { SubnetId: !Ref Subnet, RouteTableId: !Ref RouteTable }
+
+  SecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Metadata:
+      # VpcId выбирается условием: при пустом ExistingVpcId используется своя VPC (линтер видит только пустое умолчание)
+      cfn-lint: { config: { ignore_checks: [W1030] } }
+    Properties:
+      GroupDescription: On-premise - 443 and 7107 for everyone, 22 only from SshCidr
+      VpcId: !If [NewNetwork, !Ref Vpc, !Ref ExistingVpcId]
+      SecurityGroupIngress:
+        - { IpProtocol: tcp, FromPort: 443, ToPort: 443, CidrIp: 0.0.0.0/0, Description: HTTPS }
+        - { IpProtocol: tcp, FromPort: 7107, ToPort: 7107, CidrIp: 0.0.0.0/0, Description: Controller tunnels }
+        - { IpProtocol: tcp, FromPort: 22, ToPort: 22, CidrIp: !Ref SshCidr, Description: SSH from SshCidr }
+      Tags: [{ Key: Name, Value: !Sub "${AWS::StackName}-sg" }]
+
+  # ---- IAM: role of the instance, least privilege, no access keys anywhere ----
+  InstanceRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - { Effect: Allow, Principal: { Service: ec2.amazonaws.com }, Action: "sts:AssumeRole" }
+      Policies:
+        - PolicyName: route53-certificate-dns01
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: ["route53:ListHostedZonesByName", "route53:GetChange"]
+                Resource: "*"
+              - Effect: Allow
+                Action: ["route53:ChangeResourceRecordSets", "route53:ListResourceRecordSets"]
+                Resource: !Sub
+                  - "arn:${AWS::Partition}:route53:::hostedzone/${ZoneId}"
+                  - ZoneId: !If [NewZone, !Ref Zone, !Ref HostedZoneId]
+        - PolicyName: own-ssm-parameters
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: ["ssm:PutParameter"]
+                Resource: !Sub "arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/onprem/${AWS::StackName}/*"
+  InstanceProfile:
+    Type: AWS::IAM::InstanceProfile
+    Properties: { Roles: [!Ref InstanceRole] }
+
+  # ---- DNS ----
+  Zone:
+    Type: AWS::Route53::HostedZone
+    Condition: NewZone
+    Properties: { Name: !Ref Domain }
+  RecordRoot:
+    Type: AWS::Route53::RecordSet
+    Properties:
+      HostedZoneId: !If [NewZone, !Ref Zone, !Ref HostedZoneId]
+      Name: !Ref Domain
+      Type: A
+      TTL: "300"
+      ResourceRecords: [!Ref ElasticIp]
+  RecordWild:
+    Type: AWS::Route53::RecordSet
+    Properties:
+      HostedZoneId: !If [NewZone, !Ref Zone, !Ref HostedZoneId]
+      Name: !Sub "*.${Domain}"
+      Type: A
+      TTL: "300"
+      ResourceRecords: [!Ref ElasticIp]
+  RecordSsh:
+    Type: AWS::Route53::RecordSet
+    Properties:
+      HostedZoneId: !If [NewZone, !Ref Zone, !Ref HostedZoneId]
+      Name: !Sub "*.ssh.${Domain}"
+      Type: A
+      TTL: "300"
+      ResourceRecords: [!Ref ElasticIp]
+  RecordHttp:
+    Type: AWS::Route53::RecordSet
+    Properties:
+      HostedZoneId: !If [NewZone, !Ref Zone, !Ref HostedZoneId]
+      Name: !Sub "*.http.${Domain}"
+      Type: A
+      TTL: "300"
+      ResourceRecords: [!Ref ElasticIp]
+  RecordApps:
+    Type: AWS::Route53::RecordSet
+    Properties:
+      HostedZoneId: !If [NewZone, !Ref Zone, !Ref HostedZoneId]
+      Name: !Sub "*.apps.${Domain}"
+      Type: A
+      TTL: "300"
+      ResourceRecords: [!Ref ElasticIp]
+
+  # ---- Instance ----
+  ElasticIp:
+    Type: AWS::EC2::EIP
+    Properties:
+      Domain: vpc
+      Tags: [{ Key: Name, Value: !Sub "${AWS::StackName}-eip" }]
+  Instance:
+    Type: AWS::EC2::Instance
+    Properties:
+      ImageId: !Ref ImageId
+      InstanceType: !Ref InstanceType
+      SubnetId: !If [NewNetwork, !Ref Subnet, !Ref ExistingSubnetId]
+      SecurityGroupIds: [!Ref SecurityGroup]
+      KeyName: !If [HasKey, !Ref KeyName, !Ref "AWS::NoValue"]
+      IamInstanceProfile: !Ref InstanceProfile
+      # user-data содержит параметры установки; IMDSv1 отключён, чтобы его нельзя было прочитать через SSRF
+      MetadataOptions: { HttpTokens: required, HttpPutResponseHopLimit: 1, HttpEndpoint: enabled }
+      BlockDeviceMappings:
+        - DeviceName: /dev/sda1
+          Ebs: { VolumeSize: 30, VolumeType: gp3, Encrypted: true, DeleteOnTermination: true }
+      Tags: [{ Key: Name, Value: !Ref "AWS::StackName" }]
+      UserData:
+        Fn::Base64:
+          Fn::Sub:
+            - |
+              #cloud-config
+              # Рендерится модулем terraform/modules/user-data (templatefile). Значения env уже в кавычках для shell.
+              package_update: false
+              write_files:
+                - path: /etc/onprem/install.env
+                  permissions: "0600"
+                  owner: root:root
+                  content: |
+                    ABSOLUTE_SERVER='${Domain}'
+                    ACME_DNS_PROVIDER='route53'
+                    ACME_EMAIL='${AdminEmail}'
+                    ADMIN_EMAIL='${AdminEmail}'
+                    ADMIN_PASSWORD='__GENERATE__'
+                    DATA_DEVICE='auto'
+                    EMAIL_ENABLED='False'
+                    EXTRA_ENV=''
+                    ONPREM_REPO_URL='https://github.com/wirenboard/cloud-on-premise.git'
+                    ONPREM_VERSION='v2.0.1'
+                    TLS_MODE='letsencrypt-dns'
+                - path: /etc/onprem/acme.env
+                  permissions: "0600"
+                  owner: root:root
+                  content: |
+                    # ключи DNS-провайдера для lego (DNS-01)
+                    AWS_HOSTED_ZONE_ID='${ZoneId}'
+                    AWS_REGION='${AWS::Region}'
+                - path: /usr/local/sbin/install-onprem.sh
+                  permissions: "0755"
+                  owner: root:root
+                  encoding: gz+b64
+                  content: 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
+              runcmd:
+                - [ bash, -c, "/usr/local/sbin/install-onprem.sh || { echo 'onprem install failed, see /var/log/onprem-install.log'; exit 1; }" ]
+              final_message: "on-premise: cloud-init завершён за $UPTIME с"
+            - ZoneId: !If [NewZone, !Ref Zone, !Ref HostedZoneId]
+  DataVolume:
+    Type: AWS::EC2::Volume
+    DeletionPolicy: Snapshot
+    UpdateReplacePolicy: Snapshot
+    Properties:
+      # зона берётся у самого инстанса: шаблон не привязан к конкретной зоне
+      AvailabilityZone: !GetAtt Instance.AvailabilityZone
+      Size: !Ref DataDiskGb
+      VolumeType: gp3
+      Encrypted: true
+      Tags: [{ Key: Name, Value: !Sub "${AWS::StackName}-data" }]
+  DataAttach:
+    Type: AWS::EC2::VolumeAttachment
+    Properties: { Device: /dev/sdf, InstanceId: !Ref Instance, VolumeId: !Ref DataVolume }
+  EipAssoc:
+    Type: AWS::EC2::EIPAssociation
+    Properties: { InstanceId: !Ref Instance, AllocationId: !GetAtt ElasticIp.AllocationId }
+
+Outputs:
+  Url:
+    Description: Address of the cloud (works after the domain is delegated and the certificate is issued)
+    Value: !Sub "https://${Domain}"
+  PublicIp:
+    Description: Elastic IP of the instance
+    Value: !Ref ElasticIp
+  NameServers:
+    Description: Delegate the domain to these name servers at your registrar (empty when an existing zone is used)
+    Value: !If [NewZone, !Join [", ", !GetAtt Zone.NameServers], "existing zone - nothing to delegate"]
+  InstanceId:
+    Value: !Ref Instance
+  AdminLogin:
+    Description: Administrator login
+    Value: !Ref AdminEmail

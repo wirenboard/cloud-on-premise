@@ -10,7 +10,7 @@ Terraform/OpenTofu создаёт ВМ, отдельный диск под да�
 | `terraform/modules/{yandex,selectel,aws}/` | модули облаков; `modules/user-data/` — общий cloud-init |
 | `cloud-init/` | `install-onprem.sh` (установка, повторный запуск безопасен) и шаблон user-data |
 | `packer/`, `marketplace/` | образ ВМ с предзагруженным выпуском и заготовки карточек для маркетплейсов |
-| `tests/` | проверки без облачного аккаунта (`test_cloud_init.sh`, `tofu test` в каждом модуле) |
+| `tests/` | проверки без облачного аккаунта (`test_cloud_init.sh`, `test_cfn.sh`, `tofu test` в каждом модуле) |
 
 ## Что понадобится
 

@@ -37,7 +37,8 @@ Parameters:
   AdminEmail:
     Type: String
     Description: E-mail of the administrator account. A random password is generated on the instance (see Outputs).
-    AllowedPattern: '^[^@\s]+@[^@\s]+\.[^@\s]+$'
+    # без кавычек, $ и обратных кавычек: значение попадает в shell-файл install.env внутри кавычек
+    AllowedPattern: '^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$'
     ConstraintDescription: a valid e-mail address
   HostedZoneId:
     Type: String
