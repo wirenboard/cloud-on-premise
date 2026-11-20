@@ -1,0 +1,91 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1560" height="878" viewBox="0 0 1560 878" font-family="DejaVu Sans, sans-serif">
+  <rect width="1560" height="878" fill="#ffffff"/>
+  <text x="40" y="52" font-size="30" font-weight="bold" fill="#222">Wiren Board Cloud on-premise: one EC2 instance, launched by CloudFormation</text>
+  <text x="40" y="82" font-size="16" fill="#555">Simple own icons; official AWS Architecture Icons are not used (not downloadable here).</text>
+
+  <!-- Customer -->
+  <rect x="40" y="130" width="250" height="150" rx="10" fill="#f4f6f8" stroke="#555" stroke-width="2"/>
+  <circle cx="165" cy="175" r="16" fill="#555"/><path d="M135 215 a30 26 0 0 1 60 0 z" fill="#555"/>
+  <text x="165" y="250" font-size="18" text-anchor="middle" font-weight="bold">Customer</text>
+  <text x="165" y="270" font-size="13" text-anchor="middle" fill="#555">browser, console, AWS CLI</text>
+
+  <rect x="40" y="320" width="250" height="150" rx="10" fill="#f4f6f8" stroke="#555" stroke-width="2"/>
+  <rect x="115" y="345" width="100" height="50" rx="6" fill="#2e7d32"/><text x="165" y="377" font-size="16" fill="#fff" text-anchor="middle">controller</text>
+  <text x="165" y="425" font-size="18" text-anchor="middle" font-weight="bold">Wiren Board controllers</text>
+  <text x="165" y="448" font-size="13" text-anchor="middle" fill="#555">tunnels to 7107, HTTPS 443</text>
+
+  <rect x="40" y="510" width="250" height="130" rx="10" fill="#f4f6f8" stroke="#555" stroke-width="2"/>
+  <text x="165" y="555" font-size="18" text-anchor="middle" font-weight="bold">Domain registrar</text>
+  <text x="165" y="580" font-size="13" text-anchor="middle" fill="#555">delegates the domain to the</text>
+  <text x="165" y="598" font-size="13" text-anchor="middle" fill="#555">NameServers from stack Outputs</text>
+
+  <!-- AWS region -->
+  <rect x="340" y="110" width="1010" height="700" rx="12" fill="none" stroke="#e8710a" stroke-width="3"/>
+  <text x="360" y="140" font-size="18" font-weight="bold" fill="#e8710a">AWS account / region (CloudFormation stack)</text>
+
+  <!-- VPC -->
+  <rect x="370" y="165" width="560" height="620" rx="10" fill="#f0f7ff" stroke="#1565c0" stroke-width="2" stroke-dasharray="8 4"/>
+  <text x="390" y="192" font-size="16" fill="#1565c0" font-weight="bold">VPC 10.77.0.0/16 (or your VPC) – public subnet</text>
+
+  <rect x="400" y="215" width="500" height="85" rx="8" fill="#fff" stroke="#c62828" stroke-width="2"/>
+  <text x="420" y="243" font-size="16" font-weight="bold" fill="#c62828">Security group</text>
+  <text x="420" y="266" font-size="14" fill="#333">443, 7107 – everyone      22 – only SshCidr (not /0 to /7)</text>
+  <text x="420" y="286" font-size="13" fill="#555">Elastic IP attached to the instance</text>
+
+  <rect x="400" y="325" width="500" height="260" rx="8" fill="#fff" stroke="#e8710a" stroke-width="2"/>
+  <rect x="420" y="345" width="60" height="60" rx="6" fill="#e8710a"/><text x="450" y="382" font-size="20" fill="#fff" text-anchor="middle" font-weight="bold">EC2</text>
+  <text x="500" y="368" font-size="17" font-weight="bold">Instance: product AMI (IMDSv2 only)</text>
+  <text x="500" y="390" font-size="14" fill="#333">m6i.xlarge by default, 30 GiB encrypted root disk</text>
+  <text x="420" y="430" font-size="14" fill="#333">cloud-init (UserData) runs install-onprem.sh:</text>
+  <text x="430" y="452" font-size="14" fill="#333">1. random admin password  2. wait for DNS delegation</text>
+  <text x="430" y="472" font-size="14" fill="#333">3. certificate (Let's Encrypt DNS-01)  4. start 19 containers</text>
+  <text x="420" y="505" font-size="14" fill="#333">Containers: Traefik, backend, Celery, PostgreSQL/Timescale,</text>
+  <text x="420" y="525" font-size="14" fill="#333">Redis, frontend, tunnel services (docker compose)</text>
+  <rect x="420" y="542" width="460" height="30" rx="5" fill="#fff3e0" stroke="#e8710a"/>
+  <text x="650" y="563" font-size="14" text-anchor="middle">EBS data volume 100 GiB, encrypted, snapshot on delete</text>
+
+  <rect x="400" y="610" width="500" height="150" rx="8" fill="#fff" stroke="#6a1b9a" stroke-width="2"/>
+  <text x="420" y="638" font-size="16" font-weight="bold" fill="#6a1b9a">IAM role of the instance (no access keys)</text>
+  <text x="420" y="662" font-size="14" fill="#333">Route53: change records only in own hosted zone</text>
+  <text x="420" y="684" font-size="14" fill="#333">SSM: PutParameter only under /onprem/&lt;stack&gt;/*</text>
+  <text x="420" y="710" font-size="13" fill="#555">Session Manager is not enabled by this role (SSH instead)</text>
+
+  <!-- right column -->
+  <rect x="980" y="165" width="340" height="150" rx="10" fill="#f3e5f5" stroke="#6a1b9a" stroke-width="2"/>
+  <text x="1150" y="200" font-size="17" font-weight="bold" text-anchor="middle">Route53 hosted zone</text>
+  <text x="1150" y="226" font-size="14" text-anchor="middle" fill="#333">new or existing; 5 A records:</text>
+  <text x="1150" y="248" font-size="13" text-anchor="middle" fill="#333">@  *  *.ssh  *.http  *.apps</text>
+  <text x="1150" y="272" font-size="13" text-anchor="middle" fill="#555">all point to the Elastic IP</text>
+
+  <rect x="980" y="350" width="340" height="150" rx="10" fill="#f3e5f5" stroke="#6a1b9a" stroke-width="2"/>
+  <text x="1150" y="385" font-size="17" font-weight="bold" text-anchor="middle">SSM Parameter Store</text>
+  <text x="1150" y="412" font-size="14" text-anchor="middle" fill="#333">/onprem/&lt;stack&gt;/admin-password</text>
+  <text x="1150" y="432" font-size="13" text-anchor="middle" fill="#555">SecureString – the only place for the password</text>
+  <text x="1150" y="456" font-size="14" text-anchor="middle" fill="#333">/onprem/&lt;stack&gt;/status</text>
+  <text x="1150" y="476" font-size="13" text-anchor="middle" fill="#555">waiting-dns-delegation / installing / running</text>
+
+  <rect x="980" y="535" width="340" height="250" rx="10" fill="#fffde7" stroke="#f9a825" stroke-width="2"/>
+  <text x="1150" y="570" font-size="17" font-weight="bold" text-anchor="middle">Outside AWS (outbound only)</text>
+  <text x="1150" y="600" font-size="14" text-anchor="middle" fill="#333">Let's Encrypt – certificate</text>
+  <text x="1150" y="628" font-size="14" text-anchor="middle" fill="#333">Wiren Board registry – images, updates</text>
+  <text x="1150" y="656" font-size="14" text-anchor="middle" fill="#333">on-premise-metrics.wirenboard.cloud</text>
+  <text x="1150" y="676" font-size="13" text-anchor="middle" fill="#555">usage metrics, consent in the launch form</text>
+  <text x="1150" y="710" font-size="13" text-anchor="middle" fill="#555">full list: DEPENDENCIES.md</text>
+
+  <!-- arrows -->
+  <defs><marker id="a" markerWidth="10" markerHeight="8" refX="9" refY="4" orient="auto"><path d="M0 0 L10 4 L0 8 z" fill="#333"/></marker></defs>
+  <g stroke="#333" stroke-width="2" fill="none" marker-end="url(#a)">
+    <path d="M290 205 H400 V215" />
+    <path d="M290 395 H390 V258 H400" />
+    <path d="M290 575 H340 V560" stroke-dasharray="6 4"/>
+    <path d="M900 440 H980 V420" />
+    <path d="M900 700 H950 V285 H980" />
+    <path d="M900 480 H940 V640 H980" />
+  </g>
+  <text x="305" y="196" font-size="12" fill="#333">HTTPS, SSH</text>
+  <text x="305" y="387" font-size="12" fill="#333">443, 7107</text>
+  <text x="920" y="432" font-size="12" fill="#333">writes</text>
+  <text x="925" y="692" font-size="12" fill="#333">DNS-01</text>
+  <text x="905" y="632" font-size="12" fill="#333">out</text>
+  <text x="40" y="848" font-size="14" fill="#555">Customer reads the password from SSM (Outputs: AdminPasswordCommand) and signs in at the Url output.</text>
+</svg>
