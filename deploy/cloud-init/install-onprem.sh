@@ -24,7 +24,8 @@ else
   # shellcheck disable=SC1090
   . "$CONF"
   set +a
-  : "${ABSOLUTE_SERVER:?}" "${ADMIN_EMAIL:?}" "${ADMIN_PASSWORD:?}"
+  : "${ABSOLUTE_SERVER:?}" "${ADMIN_EMAIL:?}"
+  : "${ADMIN_PASSWORD_MODE:=given}" "${ADMIN_PASSWORD:=}"
 fi
 : "${ONPREM_VERSION:?}" "${ONPREM_REPO_URL:=https://github.com/wirenboard/cloud-on-premise.git}"
 : "${DATA_DEVICE:=auto}" "${DATA_MOUNT:=/data}" "${INSTALL_DIR:=/data/cloud-on-premise}"
@@ -111,6 +112,77 @@ fetch_release() {
   git -C "$INSTALL_DIR" fetch --quiet --tags
   git -C "$INSTALL_DIR" -c advice.detachedHead=false checkout --quiet "$ONPREM_VERSION"
   log "выпуск: $(git -C "$INSTALL_DIR" describe --tags --always)"
+}
+
+# ---------- 3а. пароль администратора ----------
+# ADMIN_PASSWORD_MODE=given    — пароль пришёл в конфиге (Terraform: из tfvars).
+# ADMIN_PASSWORD_MODE=generate — пароль придумывает эта ВМ (AWS Marketplace запрещает пароль из формы): 24 символа
+#   [A-Za-z0-9] (без / ? # [ ], их не принимает .env выпуска), файл $PASSWORD_FILE (0600) и, если задан
+#   ADMIN_PASSWORD_SSM_PATH, SecureString в SSM Parameter Store по ключам роли ВМ. Пароль нигде не печатается.
+PASSWORD_FILE=${ONPREM_PASSWORD_FILE:-/root/onprem-admin-password}
+IMDS=${ONPREM_IMDS:-http://169.254.169.254}
+
+generate_password() {
+  local p
+  while :; do
+    p=$(openssl rand -base64 64 | tr -dc 'A-Za-z0-9' | head -c 24)
+    # в пароле есть строчная, прописная и цифра
+    [ "${#p}" -eq 24 ] && [[ $p =~ [a-z] && $p =~ [A-Z] && $p =~ [0-9] ]] && break
+  done
+  printf '%s' "$p"
+}
+
+# Кладёт пароль в SSM по ключам роли ВМ (IMDSv2, подпись curl --aws-sigv4). Любой сбой — только сообщение:
+# пароль всё равно лежит в файле.
+publish_password_ssm() {
+  local path=$1 pw=$2 tok role creds ak sk st region tmp rc=0
+  tmp=$(mktemp -d)
+  # shellcheck disable=SC2064
+  trap "rm -rf '$tmp'" RETURN
+  chmod 700 "$tmp"
+  tok=$(curl -fsS -m 5 -X PUT -H 'X-aws-ec2-metadata-token-ttl-seconds: 120' "$IMDS/latest/api/token") || tok=""
+  [ -n "$tok" ] || { log "SSM: метаданные ВМ (IMDS) недоступны — пароль только в $PASSWORD_FILE"; return 0; }
+  role=$(curl -fsS -m 5 -H "X-aws-ec2-metadata-token: $tok" "$IMDS/latest/meta-data/iam/security-credentials/" | head -1) || role=""
+  [ -n "$role" ] || { log "SSM: у ВМ нет IAM-роли — пароль только в $PASSWORD_FILE"; return 0; }
+  creds=$(curl -fsS -m 5 -H "X-aws-ec2-metadata-token: $tok" "$IMDS/latest/meta-data/iam/security-credentials/$role") || creds=""
+  region=$(curl -fsS -m 5 -H "X-aws-ec2-metadata-token: $tok" "$IMDS/latest/meta-data/placement/region") || region=""
+  ak=$(printf '%s' "$creds" | sed -n 's/.*"AccessKeyId" *: *"\([^"]*\)".*/\1/p')
+  sk=$(printf '%s' "$creds" | sed -n 's/.*"SecretAccessKey" *: *"\([^"]*\)".*/\1/p')
+  st=$(printf '%s' "$creds" | sed -n 's/.*"Token" *: *"\([^"]*\)".*/\1/p')
+  if [ -z "$ak" ] || [ -z "$sk" ] || [ -z "$st" ] || [ -z "$region" ]; then
+    log "SSM: не удалось получить ключи роли или регион — пароль только в $PASSWORD_FILE"; return 0
+  fi
+  # тело и ключи — в файлах 0600, а не в аргументах (их видно в ps)
+  umask 077
+  printf '{"Name":"%s","Value":"%s","Type":"SecureString","Overwrite":true,"Description":"On-Premise administrator password"}' "$path" "$pw" > "$tmp/body"
+  printf 'user = "%s:%s"\nheader = "x-amz-security-token: %s"\n' "$ak" "$sk" "$st" > "$tmp/curl.conf"
+  curl -sS -m 30 -o "$tmp/resp" -w '%{http_code}' --config "$tmp/curl.conf" \
+    --aws-sigv4 "aws:amz:$region:ssm" -X POST "https://ssm.$region.amazonaws.com/" \
+    -H 'Content-Type: application/x-amz-json-1.1' -H 'X-Amz-Target: AmazonSSM.PutParameter' \
+    --data-binary "@$tmp/body" > "$tmp/code" 2>"$tmp/err" || rc=$?
+  if [ "$rc" = 0 ] && [ "$(cat "$tmp/code")" = 200 ]; then
+    log "пароль администратора записан в SSM Parameter Store: $path ($region)"
+  else
+    log "SSM: запись не удалась (curl rc=$rc, http $(cat "$tmp/code" 2>/dev/null || true); $(head -c 200 "$tmp/resp" 2>/dev/null | tr -d '\n')) — пароль только в $PASSWORD_FILE"
+  fi
+  return 0
+}
+
+setup_admin_password() {
+  case "$ADMIN_PASSWORD_MODE" in
+    given) [ -n "$ADMIN_PASSWORD" ] || die "ADMIN_PASSWORD_MODE=given, но ADMIN_PASSWORD пуст" ;;
+    generate)
+      if [ -s "$PASSWORD_FILE" ]; then
+        ADMIN_PASSWORD=$(cat "$PASSWORD_FILE"); log "пароль администратора уже сгенерирован ($PASSWORD_FILE)"
+      else
+        ADMIN_PASSWORD=$(generate_password)
+        ( umask 077; printf '%s\n' "$ADMIN_PASSWORD" > "$PASSWORD_FILE" )
+        log "сгенерирован пароль администратора → $PASSWORD_FILE (0600)"
+      fi
+      ADMIN_PASSWORD=${ADMIN_PASSWORD%$'\n'}
+      if [ -n "${ADMIN_PASSWORD_SSM_PATH:-}" ]; then publish_password_ssm "$ADMIN_PASSWORD_SSM_PATH" "$ADMIN_PASSWORD"; fi ;;
+    *) die "неизвестный ADMIN_PASSWORD_MODE=$ADMIN_PASSWORD_MODE" ;;
+  esac
 }
 
 # ---------- 4. .env ----------
@@ -286,6 +358,7 @@ main() {
   install_docker
   configure_docker_root
   fetch_release
+  setup_admin_password
   write_env
   setup_tls
   start_stack

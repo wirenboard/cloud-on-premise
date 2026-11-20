@@ -10,17 +10,16 @@ tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
 cp -r "$here/../../deploy" "$tmp/deploy"
 cd "$tmp/deploy/cloudformation/render"
 tofu init -input=false >/dev/null
-# метки: ${Domain}, ${AdminEmail}, ${AWS::Region} — параметры шаблона; ${ZoneId} — переменная Fn::Sub
-# __GENERATE__ — до шага Q4b.4 (пароль генерируется на ВМ) это заглушка
+# метки: ${Domain}, ${AdminEmail}, ${AWS::Region}, ${AWS::StackName} — параметры шаблона; ${ZoneId} — переменная Fn::Sub
 tofu apply -auto-approve -input=false \
-  -var 'domain=${Domain}' -var 'admin_email=${AdminEmail}' -var 'admin_password=__GENERATE__' \
+  -var 'domain=${Domain}' -var 'admin_email=${AdminEmail}' -var 'stack_name=${AWS::StackName}' \
   -var 'zone_id=${ZoneId}' -var 'region=${AWS::Region}' >/dev/null
 tofu output -raw user_data > "$tmp/user-data.txt"
 python3 -I - "$here/onprem.template.yaml" "$tmp/user-data.txt" "$out" <<'PY'
 import re, sys
 tpl, ud, out = (open(sys.argv[1]).read(), open(sys.argv[2]).read(), sys.argv[3])
 # всё, что не метка из списка, экранируется для Fn::Sub
-labels = ("Domain", "AdminEmail", "AWS::Region", "ZoneId")
+labels = ("Domain", "AdminEmail", "AWS::Region", "AWS::StackName", "ZoneId")
 ud = re.sub(r"\$\{(?!(?:%s)\})" % "|".join(map(re.escape, labels)), "${!", ud)
 body = "".join(("              " + l if l.strip() else l) for l in ud.splitlines(True))
 if not body.endswith("\n"):

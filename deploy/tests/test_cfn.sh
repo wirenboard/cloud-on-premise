@@ -33,14 +33,14 @@ cp -r "$here/../../deploy" "$tmp/deploy"
 cd "$tmp/deploy/cloudformation/render"
 tofu init -input=false >/dev/null
 n=0
-while IFS='|' read -r domain email zone region; do
+while IFS='|' read -r domain email zone region stack; do
   n=$((n+1))
   tofu apply -auto-approve -input=false -var "domain=$domain" -var "admin_email=$email" \
-    -var 'admin_password=__GENERATE__' -var "zone_id=$zone" -var "region=$region" >/dev/null
+    -var "stack_name=$stack" -var "zone_id=$zone" -var "region=$region" >/dev/null
   tofu output -raw user_data > "$tmp/tf$n.txt"
-  python3 -I - "$cf/onprem.yaml" "$domain" "$email" "$zone" "$region" "$tmp/cf$n.txt" <<'PY'
+  python3 -I - "$cf/onprem.yaml" "$domain" "$email" "$zone" "$region" "$stack" "$tmp/cf$n.txt" <<'PY'
 import sys, yaml
-path, domain, email, zone, region, out = sys.argv[1:]
+path, domain, email, zone, region, stack, out = sys.argv[1:]
 class L(yaml.SafeLoader): pass
 def tag(loader, suffix, node):          # теги CloudFormation: нужны только Sub и значения, остальное — как есть
     if isinstance(node, yaml.ScalarNode): return {suffix: loader.construct_scalar(node)}
@@ -52,7 +52,7 @@ ud = t["Resources"]["Instance"]["Properties"]["UserData"]["Fn::Base64"]["Fn::Sub
 text, vars_ = ud
 assert list(vars_) == ["ZoneId"], vars_
 import re
-vals = {"Domain": domain, "AdminEmail": email, "AWS::Region": region, "ZoneId": zone}
+vals = {"Domain": domain, "AdminEmail": email, "AWS::Region": region, "AWS::StackName": stack, "ZoneId": zone}
 def sub(m):
     k = m.group(1)
     if k.startswith("!"): return "${" + k[1:] + "}"      # ${!X} → ${X}
@@ -61,9 +61,12 @@ res = re.sub(r"\$\{([^}]*)\}", sub, text)
 open(out, "w").write(res)
 PY
   cmp "$tmp/tf$n.txt" "$tmp/cf$n.txt" || fail "набор $n: UserData CloudFormation != рендер Terraform"
+  grep -q "^      ADMIN_PASSWORD=''$" "$tmp/cf$n.txt" || fail "набор $n: ADMIN_PASSWORD в UserData не пуст"
+  grep -q "^      ADMIN_PASSWORD_MODE='generate'$" "$tmp/cf$n.txt" || fail "набор $n: нет режима generate"
+  grep -q "^      ADMIN_PASSWORD_SSM_PATH='/onprem/$stack/admin-password'$" "$tmp/cf$n.txt" || fail "набор $n: путь SSM"
   sz=$(wc -c < "$tmp/cf$n.txt"); [ "$sz" -lt 16000 ] || fail "UserData $sz байт (лимит AWS 16384)"
   echo "ok set$n equal-to-terraform ($sz bytes)"
 done <<'SETS'
-cloud.example.com|admin@example.com|Z0123456789ABC|eu-west-1
-wb.sub.example.org|o.brien+x@mail.example.org|Z9ZZZZZZZZZZ|us-east-1
+cloud.example.com|admin@example.com|Z0123456789ABC|eu-west-1|onprem-prod
+wb.sub.example.org|o.brien+x@mail.example.org|Z9ZZZZZZZZZZ|us-east-1|My-Cloud-2
 SETS

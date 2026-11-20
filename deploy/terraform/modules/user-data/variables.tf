@@ -1,8 +1,24 @@
 variable "absolute_server" { type = string }
 variable "admin_email" { type = string }
 variable "admin_password" {
-  type      = string
-  sensitive = true
+  description = "Пароль администратора; в режиме generate пустой (пароль придумывает ВМ)"
+  type        = string
+  default     = ""
+  sensitive   = true
+}
+variable "admin_password_mode" {
+  description = "given — пароль из admin_password (Terraform); generate — ВМ генерирует (CloudFormation / AWS Marketplace)"
+  type        = string
+  default     = "given"
+  validation {
+    condition     = contains(["given", "generate"], var.admin_password_mode)
+    error_message = "admin_password_mode: given | generate."
+  }
+}
+variable "admin_password_ssm_path" {
+  description = "Путь параметра SSM Parameter Store (SecureString) для сгенерированного пароля; пусто — только файл на ВМ"
+  type        = string
+  default     = ""
 }
 variable "onprem_version" {
   type    = string

@@ -289,3 +289,9 @@ Outputs:
   AdminLogin:
     Description: Administrator login
     Value: !Ref AdminEmail
+  AdminPasswordParameter:
+    Description: Administrator password (generated on the instance, SecureString). Open this page in the console to read it
+    Value: !Sub "https://${AWS::Region}.console.aws.amazon.com/systems-manager/parameters/onprem/${AWS::StackName}/admin-password/description?region=${AWS::Region}"
+  AdminPasswordCommand:
+    Description: Or read it with AWS CLI (the parameter appears a few minutes after the instance starts)
+    Value: !Sub "aws ssm get-parameter --region ${AWS::Region} --name /onprem/${AWS::StackName}/admin-password --with-decryption --query Parameter.Value --output text"

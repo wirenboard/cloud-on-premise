@@ -6,17 +6,19 @@ locals {
   # shell-кавычки: '...' с экранированием одинарной кавычки
   sq = { for k, v in merge(
     {
-      ABSOLUTE_SERVER   = var.absolute_server
-      ADMIN_EMAIL       = var.admin_email
-      ADMIN_PASSWORD    = var.admin_password
-      ONPREM_VERSION    = var.onprem_version
-      ONPREM_REPO_URL   = var.onprem_repo_url
-      TLS_MODE          = var.tls_mode
-      ACME_EMAIL        = var.acme_email
-      ACME_DNS_PROVIDER = var.acme_dns_provider
-      DATA_DEVICE       = var.data_device
-      EMAIL_ENABLED     = var.email_enabled ? "True" : "False"
-      EXTRA_ENV         = join("\n", [for k, v in var.extra_env : "${k}=${v}"])
+      ABSOLUTE_SERVER         = var.absolute_server
+      ADMIN_EMAIL             = var.admin_email
+      ADMIN_PASSWORD          = var.admin_password
+      ADMIN_PASSWORD_MODE     = var.admin_password_mode
+      ADMIN_PASSWORD_SSM_PATH = var.admin_password_ssm_path
+      ONPREM_VERSION          = var.onprem_version
+      ONPREM_REPO_URL         = var.onprem_repo_url
+      TLS_MODE                = var.tls_mode
+      ACME_EMAIL              = var.acme_email
+      ACME_DNS_PROVIDER       = var.acme_dns_provider
+      DATA_DEVICE             = var.data_device
+      EMAIL_ENABLED           = var.email_enabled ? "True" : "False"
+      EXTRA_ENV               = join("\n", [for k, v in var.extra_env : "${k}=${v}"])
     },
     var.email_settings,
   ) : k => "'${replace(v, "'", "'\\''")}'" }

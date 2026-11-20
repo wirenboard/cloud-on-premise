@@ -80,4 +80,72 @@ for f in yandex/product.yaml aws/product.yaml check-image.sh REQUIREMENTS.md; do
 python3 -I -c "import yaml,sys;[yaml.safe_load(open(sys.argv[1]+'/'+f)) for f in ('yandex/product.yaml','aws/product.yaml')]" "$here/../marketplace" || fail "marketplace yaml"
 shellcheck "$here/../marketplace/check-image.sh" || fail "shellcheck check-image.sh"
 echo "ok marketplace"
+# Q4b.4a: пароль генерируется на ВМ; файл 0600; SSM по подписи sigv4 через ключи роли; мягкий отказ; пароль не в выводе
+gen_body=$(sed -n '/^PASSWORD_FILE=/,/^# ---------- 4\. \.env/p' "$inst" | sed '$d')
+[ -n "$gen_body" ] || fail "не нашёл блок пароля в install-onprem.sh"
+stub=$tmp/stub; mkdir -p "$stub"
+cat > "$stub/curl" <<'STUB'
+#!/usr/bin/env bash
+# заглушка IMDSv2 и SSM: пишет вызовы в $STUB_LOG; STUB_MODE: ok | noimds | ssm403
+echo "curl $*" >> "$STUB_LOG"
+url=${*: -1}
+for a in "$@"; do case $a in http*) url=$a ;; esac; done
+[ "${STUB_MODE:-ok}" = noimds ] && exit 7
+case $url in
+  */latest/api/token) echo TOKEN123 ;;
+  */security-credentials/) echo test-role ;;
+  */security-credentials/test-role) printf '{\n  "AccessKeyId" : "AKIATEST",\n  "SecretAccessKey" : "SECRETKEY",\n  "Token" : "SESSTOKEN"\n}\n' ;;
+  */placement/region) echo eu-west-1 ;;
+  https://ssm.*)
+    # тело берём из файла --data-binary @file и сохраняем для проверки
+    for a in "$@"; do case $a in @*) cp "${a#@}" "$STUB_BODY" ;; esac; done
+    cfg=""; prev=""; for a in "$@"; do [ "$prev" = --config ] && cfg=$a; prev=$a; done
+    cp "$cfg" "$STUB_CONF"
+    out=""; prev=""; for a in "$@"; do [ "$prev" = -o ] && out=$a; prev=$a; done
+    if [ "${STUB_MODE:-ok}" = ssm403 ]; then echo '{"__type":"AccessDeniedException"}' > "$out"; printf 403
+    else echo '{"Version":1}' > "$out"; printf 200; fi ;;
+  *) exit 22 ;;
+esac
+STUB
+chmod +x "$stub/curl"
+run_gen() { # $1 режим заглушки, $2 путь SSM; печатает вывод, пароль — в $tmp/pw/file
+  rm -rf "$tmp/pw"; mkdir -p "$tmp/pw"; : > "$tmp/pw/log"
+  STUB_MODE=$1 STUB_LOG=$tmp/pw/log STUB_BODY=$tmp/pw/body STUB_CONF=$tmp/pw/conf PATH="$stub:$PATH" \
+  ONPREM_PASSWORD_FILE=$tmp/pw/file ONPREM_IMDS=http://imds.test ADMIN_PASSWORD_MODE=generate ADMIN_PASSWORD="" \
+  ADMIN_PASSWORD_SSM_PATH=$2 bash -c 'log() { echo "[log] $*"; }; die() { echo "[die] $*"; exit 1; }
+    eval "$1"; setup_admin_password; echo "$ADMIN_PASSWORD" > "$2/result"' _ "$gen_body" "$tmp/pw"
+}
+out=$(run_gen ok /onprem/st1/admin-password) || fail "генерация: сбой"
+pw=$(cat "$tmp/pw/result")
+[ "${#pw}" = 24 ] && [[ $pw =~ ^[A-Za-z0-9]{24}$ && $pw =~ [a-z] && $pw =~ [A-Z] && $pw =~ [0-9] ]] || fail "пароль не 24 символа [A-Za-z0-9] со всеми классами: ${#pw}"
+[ "$(stat -c %a "$tmp/pw/file")" = 600 ] && [ "$(tr -d '\n' < "$tmp/pw/file")" = "$pw" ] || fail "файл пароля не 0600 или не совпал"
+grep -q '"Name":"/onprem/st1/admin-password"' "$tmp/pw/body" && grep -q "\"Value\":\"$pw\"" "$tmp/pw/body" && grep -q '"Type":"SecureString"' "$tmp/pw/body" || fail "тело запроса SSM"
+grep -q 'aws-sigv4 aws:amz:eu-west-1:ssm' "$tmp/pw/log" && grep -q 'X-Amz-Target: AmazonSSM.PutParameter' "$tmp/pw/log" || fail "подпись/цель запроса SSM"
+grep -q 'X-aws-ec2-metadata-token-ttl-seconds' "$tmp/pw/log" || fail "нет IMDSv2 (токен)"
+grep -q 'user = "AKIATEST:SECRETKEY"' "$tmp/pw/conf" && grep -q 'x-amz-security-token: SESSTOKEN' "$tmp/pw/conf" || fail "ключи роли не в конфиге curl"
+grep -q 'SECRETKEY\|SESSTOKEN' "$tmp/pw/log" && fail "ключи роли в аргументах curl (видны в ps)"
+grep -qF "$pw" "$tmp/pw/log" && fail "пароль в аргументах curl"
+echo "$out" | grep -qF "$pw" && fail "пароль напечатан в журнал"
+echo "$out" | grep -q 'записан в SSM' || fail "нет сообщения об успешной записи"
+echo "ok password-generate-ssm"
+# повтор запуска: тот же пароль из файла
+cp "$tmp/pw/file" "$tmp/pw/file.keep"
+out2=$(STUB_MODE=ok STUB_LOG=$tmp/pw/log STUB_BODY=$tmp/pw/body STUB_CONF=$tmp/pw/conf PATH="$stub:$PATH" ONPREM_PASSWORD_FILE=$tmp/pw/file ONPREM_IMDS=http://imds.test \
+  ADMIN_PASSWORD_MODE=generate ADMIN_PASSWORD="" ADMIN_PASSWORD_SSM_PATH="" bash -c 'log() { echo "[log] $*"; }; die() { exit 1; }; eval "$1"; setup_admin_password; echo "$ADMIN_PASSWORD"' _ "$gen_body")
+echo "$out2" | tail -1 | grep -qx "$pw" || fail "повтор: пароль изменился"
+echo "ok password-idempotent"
+# нет IMDS / SSM отказал: установка не падает, пароль в файле, в журнале понятная причина
+for mode in noimds ssm403; do
+  out=$(run_gen $mode /onprem/st1/admin-password) || fail "$mode: установка упала"
+  pw=$(cat "$tmp/pw/result"); [ "${#pw}" = 24 ] && [ -s "$tmp/pw/file" ] || fail "$mode: нет пароля"
+  echo "$out" | grep -q 'SSM:' || fail "$mode: нет объяснения"
+  echo "$out" | grep -qF "$pw" && fail "$mode: пароль в журнале"
+done
+echo "ok password-soft-failure"
+# режим given: пароль из конфига, пустой — ошибка; неизвестный режим — ошибка
+out=$(ADMIN_PASSWORD_MODE=given ADMIN_PASSWORD="" bash -c 'log() { :; }; die() { echo "[die] $*"; exit 1; }; eval "$1"; setup_admin_password' _ "$gen_body") && fail "given с пустым паролем принят"
+echo "$out" | grep -q die || fail "given: нет ошибки"
+ADMIN_PASSWORD_MODE=given ADMIN_PASSWORD="x y" bash -c 'log() { :; }; die() { exit 1; }; eval "$1"; setup_admin_password; [ "$ADMIN_PASSWORD" = "x y" ]' _ "$gen_body" || fail "given: пароль искажён"
+echo "ok password-given"
+grep -q 'ADMIN_PASSWORD_MODE' "$tmp/install.env" || fail "в install.env нет ADMIN_PASSWORD_MODE"
 echo PASS
