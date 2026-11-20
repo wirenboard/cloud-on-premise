@@ -187,6 +187,7 @@ module "user_data" {
   email_enabled     = var.email_enabled
   email_settings    = var.email_settings
   extra_env         = var.extra_env
+  dns_wait_hours    = var.dns_wait_hours
 }
 
 data "aws_region" "this" {}

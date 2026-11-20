@@ -147,5 +147,62 @@ out=$(ADMIN_PASSWORD_MODE=given ADMIN_PASSWORD="" bash -c 'log() { :; }; die() {
 echo "$out" | grep -q die || fail "given: нет ошибки"
 ADMIN_PASSWORD_MODE=given ADMIN_PASSWORD="x y" bash -c 'log() { :; }; die() { exit 1; }; eval "$1"; setup_admin_password; [ "$ADMIN_PASSWORD" = "x y" ]' _ "$gen_body" || fail "given: пароль искажён"
 echo "ok password-given"
+# Q4b.5: ожидание делегирования — нет A-записи → waiting (код 10, таймер, состояние в файле и SSM); есть → продолжает; срок вышел → failed
+cat > "$stub/dig" <<'STUB'
+#!/usr/bin/env bash
+echo "dig $*" >> "$STUB_LOG"
+[ "${STUB_DIG:-none}" = ok ] && printf 'cloud.example.com.\n203.0.113.7\n'
+exit 0
+STUB
+cat > "$stub/systemctl" <<'STUB'
+#!/usr/bin/env bash
+echo "systemctl $*" >> "$STUB_LOG"
+STUB
+chmod +x "$stub/dig" "$stub/systemctl"
+run_wait() { # $1 STUB_DIG, $2 DNS_WAIT_HOURS, $3 TLS_MODE; код возврата wait_for_delegation → $tmp/dw/rc
+  mkdir -p "$tmp/dw/units" "$tmp/dw/inst/tls"; : > "$tmp/dw/log"
+  STUB_DIG=$1 STUB_MODE=ok STUB_LOG=$tmp/dw/log STUB_BODY=$tmp/dw/body STUB_CONF=$tmp/dw/conf PATH="$stub:$PATH" \
+  ONPREM_IMDS=http://imds.test ONPREM_STATE_FILE=$tmp/dw/state ONPREM_WAIT_SINCE_FILE=$tmp/dw/since ONPREM_UNIT_DIR=$tmp/dw/units \
+  ONPREM_SELF=/usr/local/sbin/install-onprem.sh ABSOLUTE_SERVER=cloud.example.com INSTALL_DIR=$tmp/dw/inst TLS_MODE=$3 DNS_WAIT_HOURS=$2 \
+  STATUS_SSM_PATH=/onprem/st1/status DNS_CHECK_RESOLVER=9.9.9.9 \
+  bash -c 'log() { echo "[log] $*"; }; die() { exit 1; }; eval "$1"; rc=0; wait_for_delegation || rc=$?; echo $rc > "$2/rc"' _ "$gen_body" "$tmp/dw"
+}
+rm -rf "$tmp/dw"
+out=$(run_wait none 72 letsencrypt-dns); [ "$(cat "$tmp/dw/rc")" = 10 ] || fail "нет делегирования: ожидался код 10, получен $(cat "$tmp/dw/rc")"
+grep -q '^[0-9TZ:-]* waiting-dns-delegation: ' "$tmp/dw/state" || fail "состояние waiting-dns-delegation не записано"
+grep -q '"Value":"waiting-dns-delegation: ' "$tmp/dw/body" && grep -q '"Name":"/onprem/st1/status"' "$tmp/dw/body" && grep -q '"Type":"String"' "$tmp/dw/body" || fail "статус не ушёл в SSM"
+grep -q 'dig .*@9.9.9.9' "$tmp/dw/log" || fail "проверка не через DNS_CHECK_RESOLVER"
+grep -q 'OnUnitActiveSec=10min' "$tmp/dw/units/onprem-resume.timer" && grep -q '^ExecStart=/usr/local/sbin/install-onprem.sh$' "$tmp/dw/units/onprem-resume.service" || fail "таймер повтора"
+grep -q 'systemctl enable --now onprem-resume.timer' "$tmp/dw/log" || fail "таймер не включён"
+[ -s "$tmp/dw/since" ] || fail "не записано время начала ожидания"
+echo "$out" | grep -q 'ожидание\|waiting-dns-delegation' || fail "нет сообщения об ожидании"
+echo "ok dns-wait-waiting"
+# повтор по таймеру: всё ещё нет → ждёт и время начала не сбрасывается
+before=$(cat "$tmp/dw/since"); sleep 1
+run_wait none 72 letsencrypt-dns >/dev/null; [ "$(cat "$tmp/dw/rc")" = 10 ] && [ "$(cat "$tmp/dw/since")" = "$before" ] || fail "повтор: время начала сбросилось или код ≠ 10"
+echo "ok dns-wait-retry"
+# появилась A-запись → продолжает, таймер выключен, начало ожидания стёрто
+out=$(run_wait ok 72 letsencrypt-dns); [ "$(cat "$tmp/dw/rc")" = 0 ] || fail "делегирование есть: ожидался код 0"
+grep -q '^[0-9TZ:-]* installing: ' "$tmp/dw/state" && [ ! -e "$tmp/dw/since" ] && grep -q 'systemctl disable --now onprem-resume.timer' "$tmp/dw/log" || fail "после делегирования: состояние/таймер/метка"
+echo "ok dns-wait-continue"
+# срок вышел → failed (код 1), таймер выключен, в тексте — что делать
+echo $(( $(date +%s) - 73*3600 )) > "$tmp/dw/since"
+out=$(run_wait none 72 letsencrypt-dns); [ "$(cat "$tmp/dw/rc")" = 1 ] || fail "срок вышел: ожидался код 1"
+grep -q '^[0-9TZ:-]* failed: .*не делегирован за 72 ч' "$tmp/dw/state" && grep -q 'rm .*since' "$tmp/dw/state" || fail "failed: текст"
+grep -q '"Value":"failed: ' "$tmp/dw/body" || fail "failed не ушёл в SSM"
+grep -q 'systemctl disable --now onprem-resume.timer' "$tmp/dw/log" || fail "таймер не выключен после failed"
+echo "ok dns-wait-expired"
+# не ждём: DNS_WAIT_HOURS=0, TLS_MODE≠letsencrypt-dns, сертификат уже лежит
+rm -rf "$tmp/dw"
+run_wait none 0 letsencrypt-dns >/dev/null; [ "$(cat "$tmp/dw/rc")" = 0 ] || fail "DNS_WAIT_HOURS=0 ждёт"
+run_wait none 72 provided >/dev/null; [ "$(cat "$tmp/dw/rc")" = 0 ] || fail "TLS_MODE=provided ждёт"
+echo cert > "$tmp/dw/inst/tls/fullchain.pem"; run_wait none 72 letsencrypt-dns >/dev/null; [ "$(cat "$tmp/dw/rc")" = 0 ] || fail "сертификат есть, а ждёт"
+[ ! -e "$tmp/dw/state" ] || ! grep -q waiting "$tmp/dw/state" || fail "лишнее состояние waiting"
+echo "ok dns-wait-skipped"
+# main вызывает ожидание до выпуска сертификата и выходит без «done» при ожидании
+main_body=$(sed -n '/^main() {/,/^}/p' "$inst")
+echo "$main_body" | awk '/wait_for_delegation/{w=NR} /setup_tls/{t=NR} END{exit !(w && t && w<t)}' || fail "wait_for_delegation должен идти до setup_tls"
+echo "$main_body" | grep -q '\[ "\$rc" = 10 \] && return 0' || fail "при ожидании main должен выйти без done"
+echo "ok dns-wait-main-order"
 grep -q 'ADMIN_PASSWORD_MODE' "$tmp/install.env" || fail "в install.env нет ADMIN_PASSWORD_MODE"
 echo PASS

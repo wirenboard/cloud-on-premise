@@ -118,3 +118,19 @@ run "slash_hash_admin_password_rejected" {
   variables { admin_password = "Kx7/q9#Lm?2wR" }
   expect_failures = [var.admin_password]
 }
+
+run "dns_wait_hours_passed_to_vm" {
+  command = plan
+  variables { dns_wait_hours = 5 }
+  assert {
+    condition     = strcontains(openstack_compute_instance_v2.this.user_data, "DNS_WAIT_HOURS='5'")
+    error_message = "dns_wait_hours не дошёл до user-data"
+  }
+}
+run "dns_wait_hours_default_72" {
+  command = plan
+  assert {
+    condition     = strcontains(openstack_compute_instance_v2.this.user_data, "DNS_WAIT_HOURS='72'")
+    error_message = "срок ожидания по умолчанию — 72 ч"
+  }
+}

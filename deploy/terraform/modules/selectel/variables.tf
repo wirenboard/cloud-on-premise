@@ -123,3 +123,8 @@ variable "extra_env" {
   type    = map(string)
   default = {}
 }
+variable "dns_wait_hours" {
+  description = "Сколько часов ВМ ждёт делегирования домена перед выпуском сертификата (0 — не ждать). Проверка раз в 10 минут, состояние — /var/lib/onprem/state на ВМ"
+  type        = number
+  default     = 72
+}

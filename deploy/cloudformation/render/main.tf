@@ -13,6 +13,7 @@ module "ud" {
   # пароль генерирует сама ВМ (правило AWS Marketplace) и кладёт в SSM Parameter Store по пути стека
   admin_password_mode     = "generate"
   admin_password_ssm_path = "/onprem/${var.stack_name}/admin-password"
+  status_ssm_path         = "/onprem/${var.stack_name}/status"
   acme_email        = var.admin_email
   acme_dns_provider = "route53"
   acme_env          = { AWS_REGION = var.region, AWS_HOSTED_ZONE_ID = var.zone_id }

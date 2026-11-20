@@ -11,6 +11,8 @@ locals {
       ADMIN_PASSWORD          = var.admin_password
       ADMIN_PASSWORD_MODE     = var.admin_password_mode
       ADMIN_PASSWORD_SSM_PATH = var.admin_password_ssm_path
+      STATUS_SSM_PATH         = var.status_ssm_path
+      DNS_WAIT_HOURS          = tostring(var.dns_wait_hours)
       ONPREM_VERSION          = var.onprem_version
       ONPREM_REPO_URL         = var.onprem_repo_url
       TLS_MODE                = var.tls_mode

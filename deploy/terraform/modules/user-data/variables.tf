@@ -20,6 +20,20 @@ variable "admin_password_ssm_path" {
   type        = string
   default     = ""
 }
+variable "status_ssm_path" {
+  description = "Путь параметра SSM (String) для состояния установки (waiting-dns-delegation / installing / running / failed); пусто — только файл на ВМ"
+  type        = string
+  default     = ""
+}
+variable "dns_wait_hours" {
+  description = "Сколько часов ждать делегирования домена перед выпуском сертификата (0 — не ждать)"
+  type        = number
+  default     = 72
+  validation {
+    condition     = var.dns_wait_hours >= 0 && var.dns_wait_hours <= 720 && floor(var.dns_wait_hours) == var.dns_wait_hours
+    error_message = "dns_wait_hours: целое от 0 до 720."
+  }
+}
 variable "onprem_version" {
   type    = string
   default = "v2.0.1"

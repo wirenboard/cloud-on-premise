@@ -63,6 +63,7 @@ PY
   cmp "$tmp/tf$n.txt" "$tmp/cf$n.txt" || fail "набор $n: UserData CloudFormation != рендер Terraform"
   grep -q "^      ADMIN_PASSWORD=''$" "$tmp/cf$n.txt" || fail "набор $n: ADMIN_PASSWORD в UserData не пуст"
   grep -q "^      ADMIN_PASSWORD_MODE='generate'$" "$tmp/cf$n.txt" || fail "набор $n: нет режима generate"
+  grep -q "^      STATUS_SSM_PATH='/onprem/$stack/status'$" "$tmp/cf$n.txt" && grep -q "^      DNS_WAIT_HOURS='72'$" "$tmp/cf$n.txt" || fail "набор $n: статус/срок ожидания"
   grep -q "^      ADMIN_PASSWORD_SSM_PATH='/onprem/$stack/admin-password'$" "$tmp/cf$n.txt" || fail "набор $n: путь SSM"
   sz=$(wc -c < "$tmp/cf$n.txt"); [ "$sz" -lt 16000 ] || fail "UserData $sz байт (лимит AWS 16384)"
   echo "ok set$n equal-to-terraform ($sz bytes)"

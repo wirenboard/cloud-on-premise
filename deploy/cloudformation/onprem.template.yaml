@@ -295,3 +295,9 @@ Outputs:
   AdminPasswordCommand:
     Description: Or read it with AWS CLI (the parameter appears a few minutes after the instance starts)
     Value: !Sub "aws ssm get-parameter --region ${AWS::Region} --name /onprem/${AWS::StackName}/admin-password --with-decryption --query Parameter.Value --output text"
+  Status:
+    Description: Installation status page (SSM parameter, String). Starts as waiting-dns-delegation until the domain is delegated to NameServers, then installing and running
+    Value: !Sub "https://${AWS::Region}.console.aws.amazon.com/systems-manager/parameters/onprem/${AWS::StackName}/status/description?region=${AWS::Region}"
+  StatusCommand:
+    Description: Or read the status with AWS CLI
+    Value: !Sub "aws ssm get-parameter --region ${AWS::Region} --name /onprem/${AWS::StackName}/status --query Parameter.Value --output text"

@@ -132,40 +132,44 @@ generate_password() {
   printf '%s' "$p"
 }
 
-# Кладёт пароль в SSM по ключам роли ВМ (IMDSv2, подпись curl --aws-sigv4). Любой сбой — только сообщение:
-# пароль всё равно лежит в файле.
-publish_password_ssm() {
-  local path=$1 pw=$2 tok role creds ak sk st region tmp rc=0
+# Кладёт параметр в SSM по ключам роли ВМ (IMDSv2, подпись curl --aws-sigv4): ssm_put <путь> <значение> <SecureString|String> <описание> <что-писали>.
+# Любой сбой — только сообщение (возврат 0): пароль всё равно лежит в файле, состояние — в файле состояния.
+ssm_put() {
+  local path=$1 val=$2 type=$3 desc=$4 what=$5 tok role creds ak sk st region tmp rc=0
   tmp=$(mktemp -d)
   # shellcheck disable=SC2064
   trap "rm -rf '$tmp'" RETURN
   chmod 700 "$tmp"
   tok=$(curl -fsS -m 5 -X PUT -H 'X-aws-ec2-metadata-token-ttl-seconds: 120' "$IMDS/latest/api/token") || tok=""
-  [ -n "$tok" ] || { log "SSM: метаданные ВМ (IMDS) недоступны — пароль только в $PASSWORD_FILE"; return 0; }
+  [ -n "$tok" ] || { log "SSM: метаданные ВМ (IMDS) недоступны — $what только на ВМ"; return 0; }
   role=$(curl -fsS -m 5 -H "X-aws-ec2-metadata-token: $tok" "$IMDS/latest/meta-data/iam/security-credentials/" | head -1) || role=""
-  [ -n "$role" ] || { log "SSM: у ВМ нет IAM-роли — пароль только в $PASSWORD_FILE"; return 0; }
+  [ -n "$role" ] || { log "SSM: у ВМ нет IAM-роли — $what только на ВМ"; return 0; }
   creds=$(curl -fsS -m 5 -H "X-aws-ec2-metadata-token: $tok" "$IMDS/latest/meta-data/iam/security-credentials/$role") || creds=""
   region=$(curl -fsS -m 5 -H "X-aws-ec2-metadata-token: $tok" "$IMDS/latest/meta-data/placement/region") || region=""
   ak=$(printf '%s' "$creds" | sed -n 's/.*"AccessKeyId" *: *"\([^"]*\)".*/\1/p')
   sk=$(printf '%s' "$creds" | sed -n 's/.*"SecretAccessKey" *: *"\([^"]*\)".*/\1/p')
   st=$(printf '%s' "$creds" | sed -n 's/.*"Token" *: *"\([^"]*\)".*/\1/p')
   if [ -z "$ak" ] || [ -z "$sk" ] || [ -z "$st" ] || [ -z "$region" ]; then
-    log "SSM: не удалось получить ключи роли или регион — пароль только в $PASSWORD_FILE"; return 0
+    log "SSM: не удалось получить ключи роли или регион — $what только на ВМ"; return 0
   fi
   # тело и ключи — в файлах 0600, а не в аргументах (их видно в ps)
   umask 077
-  printf '{"Name":"%s","Value":"%s","Type":"SecureString","Overwrite":true,"Description":"On-Premise administrator password"}' "$path" "$pw" > "$tmp/body"
+  printf '{"Name":"%s","Value":"%s","Type":"%s","Overwrite":true,"Description":"%s"}' "$path" "$val" "$type" "$desc" > "$tmp/body"
   printf 'user = "%s:%s"\nheader = "x-amz-security-token: %s"\n' "$ak" "$sk" "$st" > "$tmp/curl.conf"
   curl -sS -m 30 -o "$tmp/resp" -w '%{http_code}' --config "$tmp/curl.conf" \
     --aws-sigv4 "aws:amz:$region:ssm" -X POST "https://ssm.$region.amazonaws.com/" \
     -H 'Content-Type: application/x-amz-json-1.1' -H 'X-Amz-Target: AmazonSSM.PutParameter' \
     --data-binary "@$tmp/body" > "$tmp/code" 2>"$tmp/err" || rc=$?
   if [ "$rc" = 0 ] && [ "$(cat "$tmp/code")" = 200 ]; then
-    log "пароль администратора записан в SSM Parameter Store: $path ($region)"
+    log "$what записан в SSM Parameter Store: $path ($region)"
   else
-    log "SSM: запись не удалась (curl rc=$rc, http $(cat "$tmp/code" 2>/dev/null || true); $(head -c 200 "$tmp/resp" 2>/dev/null | tr -d '\n')) — пароль только в $PASSWORD_FILE"
+    log "SSM: запись не удалась (curl rc=$rc, http $(cat "$tmp/code" 2>/dev/null || true); $(head -c 200 "$tmp/resp" 2>/dev/null | tr -d '\n')) — $what только на ВМ"
   fi
   return 0
+}
+
+publish_password_ssm() {
+  ssm_put "$1" "$2" SecureString "On-Premise administrator password" "пароль администратора (файл $PASSWORD_FILE)"
 }
 
 setup_admin_password() {
@@ -183,6 +187,79 @@ setup_admin_password() {
       if [ -n "${ADMIN_PASSWORD_SSM_PATH:-}" ]; then publish_password_ssm "$ADMIN_PASSWORD_SSM_PATH" "$ADMIN_PASSWORD"; fi ;;
     *) die "неизвестный ADMIN_PASSWORD_MODE=$ADMIN_PASSWORD_MODE" ;;
   esac
+}
+
+# ---------- 3б. ожидание делегирования домена ----------
+# Сертификат Let's Encrypt (DNS-01) выпустить нельзя, пока домен не делегирован на серверы имён зоны. Клиент делегирует
+# домен у регистратора уже после создания стека, поэтому установка не падает, а ждёт: состояние waiting-dns-delegation
+# (журнал, $STATE_FILE, SSM $STATUS_SSM_PATH), systemd-таймер повторяет скрипт каждые 10 минут до DNS_WAIT_HOURS часов
+# (0 — не ждать), затем состояние failed. Признак делегирования — A-запись домена видна через публичный резолвер.
+STATE_FILE=${ONPREM_STATE_FILE:-/var/lib/onprem/state}
+WAIT_SINCE_FILE=${ONPREM_WAIT_SINCE_FILE:-/var/lib/onprem/dns-wait-since}
+UNIT_DIR=${ONPREM_UNIT_DIR:-/etc/systemd/system}
+SELF=${ONPREM_SELF:-/usr/local/sbin/install-onprem.sh}
+: "${DNS_CHECK_RESOLVER:=1.1.1.1}" "${DNS_WAIT_HOURS:=72}" "${STATUS_SSM_PATH:=}"
+
+set_state() { # <состояние> <пояснение без кавычек>
+  mkdir -p "$(dirname "$STATE_FILE")"
+  printf '%s %s: %s\n' "$(date -u +%FT%TZ)" "$1" "$2" > "$STATE_FILE"
+  log "состояние: $1 — $2"
+  if [ -n "$STATUS_SSM_PATH" ]; then ssm_put "$STATUS_SSM_PATH" "$1: $2" String "On-Premise installation status" "состояние установки"; fi
+}
+
+dns_delegated() {
+  if ! command -v dig >/dev/null; then apt-get install -y -qq bind9-dnsutils >/dev/null 2>&1 || true; fi
+  command -v dig >/dev/null || { log "нет dig — проверку делегирования пропускаю"; return 0; }
+  [ -n "$(dig +short +time=5 +tries=1 A "$ABSOLUTE_SERVER" "@$DNS_CHECK_RESOLVER" 2>/dev/null | grep -E '^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$' | head -1)" ]
+}
+
+install_resume_timer() {
+  [ -f "$UNIT_DIR/onprem-resume.timer" ] && return 0
+  cat > "$UNIT_DIR/onprem-resume.service" <<UNIT
+[Unit]
+Description=Resume On-Premise installation (waiting for DNS delegation)
+[Service]
+Type=oneshot
+ExecStart=$SELF
+UNIT
+  cat > "$UNIT_DIR/onprem-resume.timer" <<UNIT
+[Unit]
+Description=Retry On-Premise installation every 10 minutes
+[Timer]
+OnBootSec=10min
+OnUnitActiveSec=10min
+[Install]
+WantedBy=timers.target
+UNIT
+  systemctl daemon-reload
+  systemctl enable --now onprem-resume.timer
+}
+
+stop_resume_timer() {
+  if [ -f "$UNIT_DIR/onprem-resume.timer" ]; then systemctl disable --now onprem-resume.timer || true; fi
+}
+
+# 0 — продолжать установку; 10 — ждём делегирования (повтор по таймеру); 1 — срок вышел
+wait_for_delegation() {
+  [ "$TLS_MODE" = letsencrypt-dns ] && [ "$DNS_WAIT_HOURS" != 0 ] || return 0
+  if [ -s "$INSTALL_DIR/tls/fullchain.pem" ] || dns_delegated; then
+    rm -f "$WAIT_SINCE_FILE"; stop_resume_timer
+    set_state installing "домен $ABSOLUTE_SERVER виден в DNS, выпускаю сертификат"
+    return 0
+  fi
+  local now since
+  now=$(date +%s)
+  mkdir -p "$(dirname "$WAIT_SINCE_FILE")"
+  [ -s "$WAIT_SINCE_FILE" ] || echo "$now" > "$WAIT_SINCE_FILE"
+  since=$(cat "$WAIT_SINCE_FILE")
+  if [ $((now - since)) -ge $((DNS_WAIT_HOURS * 3600)) ]; then
+    stop_resume_timer
+    set_state failed "домен $ABSOLUTE_SERVER не делегирован за $DNS_WAIT_HOURS ч. Делегируйте домен на серверы имён зоны, затем на ВМ: rm $WAIT_SINCE_FILE; $SELF"
+    return 1
+  fi
+  set_state waiting-dns-delegation "делегируйте домен $ABSOLUTE_SERVER на серверы имён зоны (выход стека NameServers); проверка раз в 10 минут, жду до $DNS_WAIT_HOURS ч"
+  install_resume_timer
+  return 10
 }
 
 # ---------- 4. .env ----------
@@ -354,15 +431,21 @@ bake() {
 
 main() {
   if [ "$BAKE" = 1 ]; then bake; return; fi
+  exec 9>"$DONE_DIR/lock"; flock -n 9 || { log "другой запуск установки уже идёт"; return 0; }
   setup_data_disk
   install_docker
   configure_docker_root
   fetch_release
   setup_admin_password
   write_env
+  local rc=0
+  wait_for_delegation || rc=$?
+  [ "$rc" = 10 ] && return 0
+  [ "$rc" = 0 ] || exit 1
   setup_tls
   start_stack
   touch "$DONE_DIR/done"
+  set_state running "готово: https://$ABSOLUTE_SERVER"
   log "готово: https://$ABSOLUTE_SERVER"
 }
 main "$@"
