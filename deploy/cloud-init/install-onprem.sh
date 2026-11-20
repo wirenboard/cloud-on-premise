@@ -408,6 +408,9 @@ UNIT
     log "сертификата нет — запуск отложен (положите tls/*.pem и выполните make run)"; return
   fi
   make run
+  # make run поднимает контейнеры в обход юнита; без start юнит до первой перезагрузки inactive и
+  # `systemctl stop|restart onprem` контейнеры не трогает (замер Q4b.7b). up -d здесь — no-op, юнит становится active.
+  systemctl start onprem.service
 }
 
 bake() {

@@ -205,4 +205,8 @@ echo "$main_body" | awk '/wait_for_delegation/{w=NR} /setup_tls/{t=NR} END{exit 
 echo "$main_body" | grep -q '\[ "\$rc" = 10 \] && return 0' || fail "при ожидании main должен выйти без done"
 echo "ok dns-wait-main-order"
 grep -q 'ADMIN_PASSWORD_MODE' "$tmp/install.env" || fail "в install.env нет ADMIN_PASSWORD_MODE"
+# Q4b.7b: после make run юнит onprem запускается (иначе он inactive и systemctl restart onprem не останавливает контейнеры)
+start_body=$(sed -n '/^start_stack() {/,/^}/p' "$inst")
+echo "$start_body" | awk '/^  make run$/{m=NR} /^  systemctl start onprem.service$/{s=NR} END{exit !(m && s && m<s)}' || fail "start_stack: после make run нет systemctl start onprem.service"
+echo "ok start-stack-unit-active"
 echo PASS
