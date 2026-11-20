@@ -1,0 +1,66 @@
+# Правила AWS Marketplace для шаблона CloudFormation (по выписке notes/aws-marketplace-docs.md).
+# Запуск: cfn-guard validate -d ../onprem.yaml -r marketplace.guard   (deploy/tests/test_guard.sh)
+
+let sgs        = Resources.*[ Type == 'AWS::EC2::SecurityGroup' ]
+let instances  = Resources.*[ Type == 'AWS::EC2::Instance' ]
+let volumes    = Resources.*[ Type == 'AWS::EC2::Volume' ]
+let ak         = Resources.*[ Type == 'AWS::IAM::AccessKey' ]
+let users      = Resources.*[ Type == 'AWS::IAM::User' ]
+
+# 1. порт 22 не открыт всему интернету (ни IPv4, ни IPv6)
+rule ssh_not_world when %sgs !empty {
+    %sgs {
+        Properties.SecurityGroupIngress[ FromPort == 22 ] {
+            when CidrIp   is_string { CidrIp   != '0.0.0.0/0' }
+            when CidrIpv6 is_string { CidrIpv6 != '::/0' }
+            # адрес из параметра: допустимость /0..7 проверяет AllowedPattern (см. ниже и test_guard.sh)
+            when CidrIp   is_struct { CidrIp.Ref exists }
+        }
+    }
+}
+
+# 2. IMDSv2 обязателен
+rule imdsv2_required when %instances !empty {
+    %instances.Properties.MetadataOptions.HttpTokens == 'required'
+}
+
+# 3. нет ключей доступа и IAM-пользователей в шаблоне
+rule no_access_keys {
+    %ak empty
+    %users empty
+}
+
+# 4. ImageId — параметр типа AWS::EC2::Image::Id, не зашитый AMI и не Mappings
+rule imageid_is_parameter {
+    Parameters.ImageId.Type == 'AWS::EC2::Image::Id'
+    Parameters.ImageId.Default not exists
+    Mappings not exists
+    when %instances !empty {
+        %instances.Properties.ImageId.Ref == 'ImageId'
+    }
+}
+
+# 5. у параметров с CIDR и паролей нет значения по умолчанию; паролей-параметров нет
+rule no_secret_or_cidr_defaults {
+    Parameters.*[ keys == /(?i)cidr/ ] {
+        Default not exists
+    }
+    Parameters[ keys == /(?i)(pass|secret|token)/ ] empty
+    Parameters.*[ NoEcho exists ] empty
+}
+
+# 6. все диски зашифрованы
+rule volumes_encrypted {
+    when %volumes !empty {
+        %volumes.Properties.Encrypted == true
+    }
+    when %instances !empty {
+        %instances.Properties.BlockDeviceMappings[*].Ebs.Encrypted == true
+    }
+}
+
+# 7. SSH-параметр обязан иметь шаблон допустимых значений (иначе 0.0.0.0/0 пройдёт)
+rule sshcidr_has_pattern {
+    Parameters.SshCidr.AllowedPattern exists
+    Parameters.SshCidr.Default not exists
+}
