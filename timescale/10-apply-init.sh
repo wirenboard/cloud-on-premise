@@ -40,3 +40,11 @@ sed \
 psql -v ON_ERROR_STOP=1 --single-transaction \
      --username "$POSTGRES_USER" --dbname "$POSTGRES_DB" -f "$OUT"
 rm -f "$OUT"
+
+# TimescaleDB sends telemetry (version, OS, database stats) to Timescale by default
+# (telemetry_level=basic). Customer data must not leave the instance without consent
+# (AWS Marketplace policy), so switch it off. ALTER SYSTEM cannot run inside a
+# transaction, hence a separate call; it persists in postgresql.auto.conf and is
+# re-applied by timescale-init on every start, so existing installs get it too.
+psql -v ON_ERROR_STOP=1 --username "$POSTGRES_USER" --dbname "$POSTGRES_DB" \
+     -c "ALTER SYSTEM SET timescaledb.telemetry_level = 'off'" -c "SELECT pg_reload_conf()" >/dev/null

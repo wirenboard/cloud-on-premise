@@ -1,38 +1,64 @@
-# Заготовка листинга AWS Marketplace (AMI-продукт, модель BYOL/на ваш выбор).
-# ВНИМАНИЕ: требования AWS в этом файле написаны по памяти («вывод»): документация AWS Marketplace с этой машины
-# не читалась (github.com/aws-samples/aws-marketplace-reference-code — только примеры кода). Сверить с актуальным
-# «AMI product requirements» в Seller Guide перед подачей.
+# Заготовка листинга AWS Marketplace: AMI с доставкой через CloudFormation.
+# Требования — по выписке документации AWS от 20.11.2026 (/work/notes/aws-marketplace-docs.md в рабочей среде; источники:
+# docs.aws.amazon.com/marketplace/latest/userguide/cloudformation.html и product-and-ami-policies.html).
+# Где каждое требование выполнено и чем проверено — ../REQUIREMENTS.md, раздел AWS. Внешние зависимости — DEPENDENCIES.md.
+# TODO человека: модель оплаты, EULA, поддержка, возврат, согласие на метрики WB (DEPENDENCIES.md §4).
 product:
   title: "Wiren Board Cloud On-Premise"
   product_type: AMI
-  pricing_model: BYOL                     # лицензия вендора; платное использование через Marketplace — не предполагается
+  # Площадка не принимает только BYOL: BYOL допустим лишь при наличии равноценной платной версии в AWS Marketplace,
+  # пробный/ограниченный по времени или числу пользователей продукт не поддерживается. Выбор — за человеком.
+  pricing_model: "TODO: hourly/annual (paid) [+ BYOL as a second offer]"
   categories: ["IoT", "Infrastructure Software"]
-  short_description: "Self-hosted Wiren Board controller management cloud: remote access, tunnels, monitoring."
-  long_description: "См. yandex/product.yaml (en); текст идентичен, ссылки заменить на сайт вендора."
+  short_description: "Self-hosted Wiren Board controller management cloud in your AWS account: remote access, tunnels, monitoring."
+  long_description: >-
+    Wiren Board Cloud On-Premise runs the Wiren Board controller management cloud on a single EC2 instance in your
+    own AWS account: remote SSH and web access to controllers behind NAT, tunnels to services on the controllers,
+    controller metrics and dashboards, organisations and users. A CloudFormation template creates the network,
+    the instance with a separate data volume, an Elastic IP, DNS records in Route 53 and a TLS certificate from
+    Let's Encrypt. The administrator password is generated on the instance and stored in AWS Systems Manager
+    Parameter Store of your account.
   highlights:
     - "Remote SSH/HTTP access to Wiren Board controllers behind NAT"
-    - "Monitoring, charts, organisations and users; data stays in your AWS account"
-    - "Pre-pulled release containers: first boot needs no registry pulls for the app images"
+    - "Monitoring, charts, organisations and users; controller data stays in your AWS account"
+    - "One CloudFormation stack: network, instance, DNS, certificate; no AWS keys requested"
   support: {description: "TODO: vendor support terms and contact", url: "TODO"}
-  eula_url: "TODO: опубликованный текст EULA"
+  eula_url: "TODO: published EULA (must mention the usage metrics sent to Wiren Board, see DEPENDENCIES.md §4)"
   refund_policy: "TODO"
 version:
   version_title: "2.0.1"
-  release_notes: "См. CHANGELOG_EN.md"
-  ami_source: "deploy/packer: source amazon-ebs.onprem (Ubuntu 24.04 x86_64, gp3)"
-  usage_instructions: "См. deploy/README.md; user-data: домен, пароль администратора, режим TLS; IAM-роль на Route53 для lego (deploy/terraform/modules/aws)."
+  release_notes: "See CHANGELOG_EN.md"
+  # Только доставка CloudFormation: образ требует данных при запуске (домен, e-mail, режим TLS — UserData), поэтому
+  # вариант «Launch from Website» (AMI без данных пользователя) не включать.
+  delivery_options: ["CloudFormation template"]
+  cloudformation_template: "deploy/cloudformation/onprem.yaml"          # один шаблон, без вложенных стеков (до 3 допускается)
+  architecture_diagram: "TODO: 1560x878 PNG (deploy/marketplace/aws/, шаг Q4b.10)"
+  usage_instructions: "TODO: deploy/marketplace/aws/USAGE.md (шаг Q4b.10): form fields, DNS delegation, where to get the admin password, minimal IAM roles, SSH / Session Manager, external dependencies"
+  ami_source: "deploy/packer: source amazon-ebs.onprem — us-east-1, Ubuntu 24.04 LTS (Canonical) x86_64, HVM, EBS gp3, unencrypted snapshot"
   architecture: x86_64
   virtualization: hvm
-  ena_support: true                       # Ubuntu 24.04 AMI — ENA есть (вывод)
+  ena_support: true                       # ena_support = true в источнике amazon-ebs; imds_support = v2.0
   recommended_instance_type: m6i.xlarge
-  supported_instance_types: ["m6i.large", "m6i.xlarge", "m6i.2xlarge"]   # TODO: проверить, что ≥ x86-64-v2
+  supported_instance_types: ["m6i.large", "m6i.xlarge", "m6i.2xlarge", "m6a.xlarge", "m6a.2xlarge", "m7i.xlarge", "m7i.2xlarge"]   # = AllowedValues InstanceType в onprem.template.yaml
   network_ports:
-    - {protocol: tcp, port: 443, source: "0.0.0.0/0", purpose: "web UI and API"}
+    - {protocol: tcp, port: 443, source: "0.0.0.0/0", purpose: "web UI, API, controller agent API (mTLS)"}
     - {protocol: tcp, port: 7107, source: "0.0.0.0/0", purpose: "controller tunnels"}
-    - {protocol: tcp, port: 22, source: "customer admin CIDR", purpose: "SSH"}
-  security_requirements:
-    - "No default/hard-coded passwords, no SSH keys in the AMI"
-    - "SSH password authentication disabled"
-    - "IMDSv2 supported (the module enforces it)"
-    - "No customer data, no cloud credentials in the AMI"
-  cloudformation: "TODO: AWS Marketplace рекомендует шаблон CloudFormation; в репозитории только Terraform — вне рамок Q4"
+    - {protocol: tcp, port: 22, source: "customer admin CIDR (template parameter, no default, never 0.0.0.0/0)", purpose: "SSH"}
+  security:
+    - "No passwords for OS access: SSH by key only (PasswordAuthentication no), no root password login"
+    - "Web administrator password: random per instance, stored in SSM Parameter Store of the customer's account; change it after the first login (policy exception for web applications)"
+    - "No secrets, keys, authorized_keys or password hashes baked into the AMI (deploy/marketplace/check-image.sh)"
+    - "IMDSv2 required; IAM role limited to the stack's own Route 53 zone and its own SSM parameters; no long-term AWS keys"
+    - "Customer has full sudo on the instance; the seller has no access to customer instances"
+  external_dependencies:                  # раскрытие по выписке; подробно — DEPENDENCIES.md
+    deployment:
+      - "Let's Encrypt ACME API and Route 53 API — TLS certificate (DNS-01)"
+      - "Public DNS resolver 1.1.1.1 — checking that the domain is delegated"
+      - "AWS Systems Manager Parameter Store — admin password and installation status"
+    ongoing:
+      - "on-premise-metrics.wirenboard.cloud (Wiren Board) — anonymous usage metrics every 5 minutes; required to add controllers (TODO: consent, DEPENDENCIES.md §4)"
+      - "Let's Encrypt and Route 53 — certificate renewal"
+      - "Customer SMTP server — invitation e-mails (optional)"
+      - "Ubuntu archive — OS security updates (base image behaviour)"
+      - "ghcr.io, Docker Hub, GitHub — only when the administrator upgrades the release"
+    no_extra_payment: true                # все перечисленные — бесплатны для клиента (вывод: тарифы Route 53/SSM — обычные AWS)

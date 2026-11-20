@@ -96,6 +96,24 @@ for w in 'у root нет пароля' 'нет хешей в образе' 'auth
 done
 grep -q -- '-size -1M' "$ci" && fail "check-image.sh: find -size -1M находит только пустые файлы"
 echo "ok aws-image"
+# Q4b.9: запечённый выпуск ставится без GitHub (ONPREM_REPO_URL недоступен), а версии, которой нет, — идёт в сеть
+fr_body=$(sed -n '/^fetch_release() {/,/^}/p' "$inst")
+[ -n "$fr_body" ] || fail "не нашёл fetch_release в install-onprem.sh"
+fr=$tmp/fr; mkdir -p "$fr/origin"
+( cd "$fr/origin" && git init -q && git -c user.email=t@t -c user.name=t commit -q --allow-empty -m r1 && git tag v9.9.9 ) || fail "git для fetch_release"
+git clone -q "$fr/origin" "$fr/bake"
+run_fetch() { # $1 ONPREM_REPO_URL, $2 ONPREM_VERSION; $fr/inst не чистится — второй вызов идёт по уже установленному
+  INSTALL_DIR=$fr/inst BAKE_DIR=$fr/bake ONPREM_REPO_URL=$1 ONPREM_VERSION=$2 \
+    bash -c 'set -euo pipefail; log() { echo "[log] $*"; }; die() { echo "[die] $*"; exit 1; }; eval "$1"; fetch_release' _ "$fr_body"
+}
+git -C "$fr/bake" remote set-url origin "$fr/nowhere"   # как будто GitHub недоступен
+run_fetch "$fr/nowhere" v9.9.9 >/dev/null 2>&1 || fail "запечённый выпуск не ставится без доступа к репозиторию"
+( cd "$fr/origin" && git -c user.email=t@t -c user.name=t commit -q --allow-empty -m r2 && git tag v9.9.10 )
+git -C "$fr/inst" remote set-url origin "$fr/origin"
+run_fetch "$fr/origin" v9.9.10 >/dev/null 2>&1 || fail "версия, которой нет локально, не догружается"
+[ "$(git -C "$fr/inst" describe --tags)" = v9.9.10 ] || fail "после догрузки не та версия"
+echo "ok release-offline"
+
 # Q4b.4a: пароль генерируется на ВМ; файл 0600; SSM по подписи sigv4 через ключи роли; мягкий отказ; пароль не в выводе
 gen_body=$(sed -n '/^PASSWORD_FILE=/,/^# ---------- 4\. \.env/p' "$inst" | sed '$d')
 [ -n "$gen_body" ] || fail "не нашёл блок пароля в install-onprem.sh"

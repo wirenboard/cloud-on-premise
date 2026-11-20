@@ -1,3 +1,9 @@
+# No calls home: the version check also sends usage data to Traefik Labs (its own log says so),
+# and AWS Marketplace forbids exporting customer data without consent.
+[global]
+  checkNewVersion = false
+  sendAnonymousUsage = false
+
 [entryPoints]
   [entryPoints.websecure]
     address = ":443"

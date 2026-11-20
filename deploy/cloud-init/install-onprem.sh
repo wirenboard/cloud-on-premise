@@ -109,7 +109,10 @@ fetch_release() {
   else
     git clone --quiet "$ONPREM_REPO_URL" "$INSTALL_DIR"
   fi
-  git -C "$INSTALL_DIR" fetch --quiet --tags
+  # в сеть (GitHub) — только если нужной версии нет локально: запечённый в образ выпуск ставится без внешних зависимостей
+  if ! git -C "$INSTALL_DIR" rev-parse --quiet --verify "$ONPREM_VERSION^{commit}" >/dev/null; then
+    git -C "$INSTALL_DIR" fetch --quiet --tags
+  fi
   git -C "$INSTALL_DIR" -c advice.detachedHead=false checkout --quiet "$ONPREM_VERSION"
   log "выпуск: $(git -C "$INSTALL_DIR" describe --tags --always)"
 }
