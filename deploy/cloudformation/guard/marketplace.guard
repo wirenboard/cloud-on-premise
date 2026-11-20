@@ -64,3 +64,12 @@ rule sshcidr_has_pattern {
     Parameters.SshCidr.AllowedPattern exists
     Parameters.SshCidr.Default not exists
 }
+
+# 8. явное согласие на метрики Wiren Board: параметр есть, без умолчания, единственное допустимое значение
+let consent_values = Parameters.UsageReportingConsent.AllowedValues[*]
+let consent_count  = count(%consent_values)
+rule usage_consent_required {
+    Parameters.UsageReportingConsent exists
+    Parameters.UsageReportingConsent.Default not exists
+    %consent_count == 1
+}

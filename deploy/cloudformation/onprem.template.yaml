@@ -13,6 +13,8 @@ Metadata:
         Parameters: [ImageId, InstanceType, DataDiskGb, KeyName]
       - Label: { default: Network }
         Parameters: [SshCidr, ExistingVpcId, ExistingSubnetId]
+      - Label: { default: Usage reporting }
+        Parameters: [UsageReportingConsent]
     ParameterLabels:
       Domain: { default: Domain name (you must be able to delegate it or edit its DNS) }
       AdminEmail: { default: Administrator e-mail (login of the first user) }
@@ -24,6 +26,7 @@ Metadata:
       SshCidr: { default: CIDR allowed to connect over SSH (no default; not 0.0.0.0/0) }
       ExistingVpcId: { default: Existing VPC ID (empty = create a new VPC) }
       ExistingSubnetId: { default: Existing public subnet ID (empty = create a new subnet) }
+      UsageReportingConsent: { default: Consent to send usage metrics to Wiren Board (required) }
 
 Parameters:
   ImageId:
@@ -77,6 +80,16 @@ Parameters:
     Default: ""
     Description: Public subnet (with a route to an internet gateway) in ExistingVpcId.
     AllowedPattern: '^(subnet-[0-9a-f]{8,17})?$'
+  # Явное согласие на метрики Wiren Board (правило площадки: данные клиента не вывозить без согласия).
+  # Продукт шлёт их всегда и без них не даёт добавить контроллер (deploy/marketplace/aws/DEPENDENCIES.md §4),
+  # поэтому значение одно и без умолчания: в консоли его надо выбрать руками, иначе стек не создаётся.
+  UsageReportingConsent:
+    Type: String
+    AllowedValues: ["Accept"]
+    Description: >-
+      The instance sends anonymous usage metrics to on-premise-metrics.wirenboard.cloud every 5 minutes: installation ID,
+      license limit, numbers of controllers, organizations, users, groups and tunnels. No names, addresses, e-mails or
+      controller data. Adding controllers requires these metrics. Select Accept to continue.
 
 Rules:
   SshNotWorld:
@@ -250,7 +263,10 @@ Resources:
       BlockDeviceMappings:
         - DeviceName: /dev/sda1
           Ebs: { VolumeSize: 30, VolumeType: gp3, Encrypted: true, DeleteOnTermination: true }
-      Tags: [{ Key: Name, Value: !Ref "AWS::StackName" }]
+      Tags:
+        - { Key: Name, Value: !Ref "AWS::StackName" }
+        # след согласия на метрики WB (параметр UsageReportingConsent) — видно в консоли EC2 и в describe-tags
+        - { Key: onprem:usage-reporting-consent, Value: !Ref UsageReportingConsent }
       UserData:
         Fn::Base64: |
           #cloud-config

@@ -36,7 +36,7 @@ def deploy(name, params):
     res = cfn.list_stack_resources(StackName=name)["StackResourceSummaries"]
     print(f"ok {name}: CREATE_COMPLETE, ресурсов {len(res)}, выходы: {sorted(out)}")
     return out, res
-base = {"ImageId": ami, "Domain": "cloud.example.com", "AdminEmail": "admin@example.com", "SshCidr": "203.0.113.7/32"}
+base = {"ImageId": ami, "Domain": "cloud.example.com", "AdminEmail": "admin@example.com", "SshCidr": "203.0.113.7/32", "UsageReportingConsent": "Accept"}
 out, res = deploy("t-new", base)
 types = [r["ResourceType"] for r in res]
 assert types.count("AWS::Route53::RecordSet") == 5 and "AWS::EC2::Instance" in types
@@ -51,8 +51,15 @@ out2, res2 = deploy("t-existing", {**base, "Domain": "cloud.example.org", "Hoste
 t2 = [r["ResourceType"] for r in res2]  # moto показывает пропущенные условием ресурсы с пустым типом
 assert "AWS::Route53::HostedZone" not in t2 and "AWS::EC2::VPC" not in t2 and "AWS::EC2::Instance" in t2 and t2.count("") >= 9, t2
 assert "AWS::EC2::VPC" in types and "AWS::Route53::HostedZone" in types
+inst = ec2.describe_instances(Filters=[{"Name": "tag:aws:cloudformation:stack-name", "Values": ["t-new"]}])["Reservations"]
+tags = {t["Key"]: t["Value"] for r in inst for i in r["Instances"] for t in i.get("Tags", [])} if inst else {}
+if not inst:  # moto может не ставить системный тег стека — ищем по Name
+    inst = ec2.describe_instances(Filters=[{"Name": "tag:Name", "Values": ["t-new"]}])["Reservations"]
+    tags = {t["Key"]: t["Value"] for r in inst for i in r["Instances"] for t in i.get("Tags", [])}
+assert tags.get("onprem:usage-reporting-consent") == "Accept", tags
+print("ok consent-tag")
 # неверные значения отсекаются до создания
-for k, v in (("SshCidr", "0.0.0.0/0"), ("Domain", "A b"), ("InstanceType", "t2.nano")):
+for k, v in (("SshCidr", "0.0.0.0/0"), ("Domain", "A b"), ("InstanceType", "t2.nano"), ("UsageReportingConsent", "Decline")):
     try:
         cfn.create_stack(StackName="bad-" + k.lower(), TemplateBody=body, Capabilities=["CAPABILITY_IAM"],
             Parameters=[{"ParameterKey": a, "ParameterValue": b} for a, b in {**base, k: v}.items()])

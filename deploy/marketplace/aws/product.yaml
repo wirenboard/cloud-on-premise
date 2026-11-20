@@ -56,7 +56,7 @@ version:
       - "Public DNS resolver 1.1.1.1 — checking that the domain is delegated"
       - "AWS Systems Manager Parameter Store — admin password and installation status"
     ongoing:
-      - "on-premise-metrics.wirenboard.cloud (Wiren Board) — anonymous usage metrics every 5 minutes; required to add controllers (TODO: consent, DEPENDENCIES.md §4)"
+      - "on-premise-metrics.wirenboard.cloud (Wiren Board) — anonymous usage metrics every 5 minutes; required to add controllers (explicit consent: required template parameter UsageReportingConsent; DEPENDENCIES.md §4)"
       - "Let's Encrypt and Route 53 — certificate renewal"
       - "Customer SMTP server — invitation e-mails (optional)"
       - "Ubuntu archive — OS security updates (base image behaviour)"

@@ -19,6 +19,9 @@ mut mappings    "s.replace('\nResources:','\nMappings:\n  A: {us-east-1: {Id: am
 mut cidr-default "s.replace('  SshCidr:\n    Type: String','  SshCidr:\n    Type: String\n    Default: 10.0.0.0/8',1)"
 mut password-param "s.replace('\nParameters:','\nParameters:\n  DbPassword:\n    Type: String\n    NoEcho: true',1)"
 mut unencrypted "s.replace('Encrypted: true','Encrypted: false')"
+mut consent-default "s.replace('AllowedValues: [\"Accept\"]','AllowedValues: [\"Accept\"]\n    Default: Accept',1)"
+mut consent-optional "s.replace('AllowedValues: [\"Accept\"]','AllowedValues: [\"Accept\", \"Decline\"]',1)"
+mut consent-missing "s.replace('  UsageReportingConsent:\n    Type: String','  UsageConsentX:\n    Type: String',1)"
 python3 -I - "$cf/onprem.template.yaml" <<'PY' || fail "SshCidr принимает /0"
 import re, sys, yaml
 class L(yaml.SafeLoader): pass
