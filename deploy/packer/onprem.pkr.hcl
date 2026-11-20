@@ -78,9 +78,11 @@ variable "yc_token" {
 }
 # AWS
 variable "aws_region" {
-  type    = string
-  default = "eu-central-1"
+  type        = string
+  default     = "us-east-1"
+  description = "AWS Marketplace принимает исходный AMI только из us-east-1 (выписка: notes/aws-marketplace-docs.md)"
 }
+# Ключи AWS в шаблоне не задаются: Packer берёт их из окружения/профиля/роли сборочной машины (AWS_PROFILE и т.п.).
 
 locals {
   name = var.image_name != "" ? var.image_name : "wb-onprem-${replace(trimprefix(var.onprem_version, "v"), ".", "-")}"
@@ -148,12 +150,25 @@ source "yandex" "onprem" {
   image_labels        = { onprem_version = replace(trimprefix(var.onprem_version, "v"), ".", "-") }
 }
 
+# Требования AWS Marketplace к исходному AMI (выписка notes/aws-marketplace-docs.md, «AMI product policies»):
+# us-east-1, HVM, x86-64, EBS; снимки и файловые системы НЕ шифруются (AWS не сканирует и не копирует зашифрованное);
+# нет authorized_keys, паролей и хешей — их убирает cleanup.sh; проверка запущенной ВМ — marketplace/check-image.sh.
 source "amazon-ebs" "onprem" {
-  region          = var.aws_region
-  instance_type   = "t3.medium"
-  ssh_username    = "ubuntu"
-  ami_name        = local.name
-  ami_description = "Wiren Board On-Premise ${var.onprem_version}"
+  region                    = var.aws_region
+  instance_type             = "t3.medium"
+  ssh_username              = "ubuntu"
+  temporary_key_pair_type   = "ed25519" # ключ сборки временный, удаляется Packer; из образа его убирает cleanup.sh
+  ssh_clear_authorized_keys = true
+  ami_name                  = local.name
+  ami_description           = "Wiren Board On-Premise ${var.onprem_version}"
+  ami_virtualization_type   = "hvm"
+  ena_support               = true
+  encrypt_boot              = false  # явное «нет»: шифрованный снимок площадка не примет
+  imds_support              = "v2.0" # ВМ из образа по умолчанию только с IMDSv2 (шаблон CloudFormation тоже требует)
+  metadata_options {
+    http_endpoint = "enabled"
+    http_tokens   = "required"
+  }
   source_ami_filter {
     filters = {
       name                = "ubuntu/images/hvm-ssd-gp3/ubuntu-noble-24.04-amd64-server-*"
@@ -168,6 +183,7 @@ source "amazon-ebs" "onprem" {
     volume_size           = 30
     volume_type           = "gp3"
     delete_on_termination = true
+    encrypted             = false # см. encrypt_boot; при «шифровании EBS по умолчанию» в аккаунте сборки — выключить его там
   }
   tags = { Name = local.name, onprem_version = var.onprem_version }
 }
@@ -178,6 +194,10 @@ build {
   provisioner "shell" {
     inline = [
       "sudo cloud-init status --wait || true",
+      # образ уходит с установленными обновлениями (площадки отклоняют AMI с неисправленными уязвимостями);
+      # новое ядро загрузится при первом запуске ВМ клиента
+      "sudo DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=600 update -q",
+      "sudo DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=600 -o Dpkg::Options::=--force-confold -yq full-upgrade",
       "sudo mkdir -p /usr/local/sbin",
     ]
   }

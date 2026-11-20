@@ -80,6 +80,22 @@ for f in yandex/product.yaml aws/product.yaml check-image.sh REQUIREMENTS.md; do
 python3 -I -c "import yaml,sys;[yaml.safe_load(open(sys.argv[1]+'/'+f)) for f in ('yandex/product.yaml','aws/product.yaml')]" "$here/../marketplace" || fail "marketplace yaml"
 shellcheck "$here/../marketplace/check-image.sh" || fail "shellcheck check-image.sh"
 echo "ok marketplace"
+# Q4b.8: требования AWS Marketplace к образу — в шаблоне Packer и в check-image.sh (выписка notes/aws-marketplace-docs.md)
+pk="$here/../packer/onprem.pkr.hcl"
+aws_src=$(sed -n '/^source "amazon-ebs"/,/^}/p' "$pk")
+echo "$aws_src" | grep -qE '^\s*encrypt_boot\s*=\s*false' || fail "packer amazon-ebs: нет encrypt_boot = false (шифрованный снимок площадка не примет)"
+echo "$aws_src" | grep -qE '^\s*encrypted\s*=\s*false' || fail "packer amazon-ebs: диск сборки не помечен encrypted = false"
+echo "$aws_src" | grep -qE '^\s*imds_support\s*=\s*"v2.0"' || fail "packer amazon-ebs: нет imds_support = v2.0"
+echo "$aws_src" | grep -qE 'access_key|secret_key' && fail "packer amazon-ebs: ключи AWS в шаблоне"
+sed -n '/^variable "aws_region"/,/^}/p' "$pk" | grep -q 'default *= "us-east-1"' || fail "packer: регион по умолчанию не us-east-1"
+grep -q 'full-upgrade' "$pk" || fail "packer: образ собирается без установки обновлений"
+ci="$here/../marketplace/check-image.sh"
+for w in 'у root нет пароля' 'нет хешей в образе' 'authorized_keys' 'ключи ssh-хоста' 'закрытых ключей и ключей AWS' \
+         'зашифрованных файловых систем' 'порт 22 на всех адресах' 'обновлений безопасности' 'правами sudo'; do
+  grep -qF "$w" "$ci" || fail "check-image.sh: нет пункта «$w»"
+done
+grep -q -- '-size -1M' "$ci" && fail "check-image.sh: find -size -1M находит только пустые файлы"
+echo "ok aws-image"
 # Q4b.4a: пароль генерируется на ВМ; файл 0600; SSM по подписи sigv4 через ключи роли; мягкий отказ; пароль не в выводе
 gen_body=$(sed -n '/^PASSWORD_FILE=/,/^# ---------- 4\. \.env/p' "$inst" | sed '$d')
 [ -n "$gen_body" ] || fail "не нашёл блок пароля в install-onprem.sh"
