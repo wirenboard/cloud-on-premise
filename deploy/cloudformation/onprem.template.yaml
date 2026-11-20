@@ -1,0 +1,290 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >-
+  Wiren Board Cloud on-premise: one EC2 instance with the product AMI, its own VPC (or your subnet),
+  encrypted data volume, Elastic IP and optional Route53 zone with the five DNS records.
+# Заготовка шаблона. UserData пока заглушка (Q4b.3 подставит текст из deploy/cloud-init).
+
+Metadata:
+  AWS::CloudFormation::Interface:
+    ParameterGroups:
+      - Label: { default: Domain and administrator }
+        Parameters: [Domain, AdminEmail, HostedZoneId]
+      - Label: { default: Instance }
+        Parameters: [ImageId, InstanceType, DataDiskGb, KeyName]
+      - Label: { default: Network }
+        Parameters: [SshCidr, ExistingVpcId, ExistingSubnetId]
+    ParameterLabels:
+      Domain: { default: Domain name (you must be able to delegate it or edit its DNS) }
+      AdminEmail: { default: Administrator e-mail (login of the first user) }
+      HostedZoneId: { default: Existing Route53 hosted zone ID (empty = create a new zone) }
+      ImageId: { default: Product AMI (filled in by AWS Marketplace) }
+      InstanceType: { default: Instance type }
+      DataDiskGb: { default: "Data volume size, GiB" }
+      KeyName: { default: EC2 key pair for SSH (optional) }
+      SshCidr: { default: CIDR allowed to connect over SSH (no default; not 0.0.0.0/0) }
+      ExistingVpcId: { default: Existing VPC ID (empty = create a new VPC) }
+      ExistingSubnetId: { default: Existing public subnet ID (empty = create a new subnet) }
+
+Parameters:
+  ImageId:
+    Type: AWS::EC2::Image::Id
+    Description: AMI of the product. AWS Marketplace substitutes its own value.
+  Domain:
+    Type: String
+    Description: Domain the cloud will be served on, for example cloud.example.com
+    AllowedPattern: '^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$'
+    ConstraintDescription: lowercase domain name such as cloud.example.com
+  AdminEmail:
+    Type: String
+    Description: E-mail of the administrator account. A random password is generated on the instance (see Outputs).
+    AllowedPattern: '^[^@\s]+@[^@\s]+\.[^@\s]+$'
+    ConstraintDescription: a valid e-mail address
+  HostedZoneId:
+    Type: String
+    Default: ""
+    Description: Hosted zone of Domain in your account. Leave empty to create a new zone (then delegate the domain to the NameServers from Outputs).
+    AllowedPattern: '^(Z[A-Z0-9]{5,31})?$'
+    ConstraintDescription: empty or a Route53 hosted zone ID such as Z0123456789ABC
+  InstanceType:
+    Type: String
+    Default: m6i.xlarge
+    AllowedValues: [m6i.large, m6i.xlarge, m6i.2xlarge, m6a.xlarge, m6a.2xlarge, m7i.xlarge, m7i.2xlarge]
+    Description: 4 vCPU / 16 GiB (m6i.xlarge) is the tested size.
+  DataDiskGb:
+    Type: Number
+    Default: 100
+    MinValue: 50
+    MaxValue: 16000
+    Description: Size of the encrypted volume with the database and files.
+  KeyName:
+    Type: String
+    Default: ""
+    Description: Name of an existing EC2 key pair for SSH access. Empty = no SSH login (use SSM Session Manager or recreate).
+    AllowedPattern: '^[ -~]{0,255}$'
+  SshCidr:
+    Type: String
+    Description: Source CIDR for SSH (port 22), for example your office address 203.0.113.7/32. 0.0.0.0/0 is rejected.
+    AllowedPattern: '^((25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])\.){3}(25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])/([0-9]|[12][0-9]|3[0-2])$'
+    ConstraintDescription: IPv4 CIDR such as 203.0.113.7/32
+  ExistingVpcId:
+    Type: String
+    Default: ""
+    Description: Use your own VPC. Must be set together with ExistingSubnetId; empty = create a new VPC.
+    AllowedPattern: '^(vpc-[0-9a-f]{8,17})?$'
+  ExistingSubnetId:
+    Type: String
+    Default: ""
+    Description: Public subnet (with a route to an internet gateway) in ExistingVpcId.
+    AllowedPattern: '^(subnet-[0-9a-f]{8,17})?$'
+
+Rules:
+  SshNotWorld:
+    Assertions:
+      - Assert: !Not [!Equals [!Ref SshCidr, "0.0.0.0/0"]]
+        AssertDescription: SSH must not be open to the whole internet.
+  VpcAndSubnetTogether:
+    Assertions:
+      - Assert: !Or
+          - !And [!Equals [!Ref ExistingVpcId, ""], !Equals [!Ref ExistingSubnetId, ""]]
+          - !And [!Not [!Equals [!Ref ExistingVpcId, ""]], !Not [!Equals [!Ref ExistingSubnetId, ""]]]
+        AssertDescription: Set ExistingVpcId and ExistingSubnetId together, or leave both empty.
+
+Conditions:
+  NewNetwork: !Equals [!Ref ExistingSubnetId, ""]
+  NewZone: !Equals [!Ref HostedZoneId, ""]
+  HasKey: !Not [!Equals [!Ref KeyName, ""]]
+
+Resources:
+  # ---- Network: own VPC, no dependence on a specific Availability Zone ----
+  Vpc:
+    Type: AWS::EC2::VPC
+    Condition: NewNetwork
+    Properties:
+      CidrBlock: 10.77.0.0/16
+      EnableDnsSupport: true
+      EnableDnsHostnames: true
+      Tags: [{ Key: Name, Value: !Sub "${AWS::StackName}-vpc" }]
+  Igw:
+    Type: AWS::EC2::InternetGateway
+    Condition: NewNetwork
+    Properties:
+      Tags: [{ Key: Name, Value: !Sub "${AWS::StackName}-igw" }]
+  IgwAttach:
+    Type: AWS::EC2::VPCGatewayAttachment
+    Condition: NewNetwork
+    Properties: { VpcId: !Ref Vpc, InternetGatewayId: !Ref Igw }
+  Subnet:
+    Type: AWS::EC2::Subnet
+    Condition: NewNetwork
+    Properties:
+      VpcId: !Ref Vpc
+      CidrBlock: 10.77.0.0/24
+      AvailabilityZone: !Select [0, !GetAZs ""]
+      Tags: [{ Key: Name, Value: !Sub "${AWS::StackName}-subnet" }]
+  RouteTable:
+    Type: AWS::EC2::RouteTable
+    Condition: NewNetwork
+    Properties:
+      VpcId: !Ref Vpc
+      Tags: [{ Key: Name, Value: !Sub "${AWS::StackName}-rt" }]
+  DefaultRoute:
+    Type: AWS::EC2::Route
+    Condition: NewNetwork
+    DependsOn: IgwAttach
+    Properties: { RouteTableId: !Ref RouteTable, DestinationCidrBlock: 0.0.0.0/0, GatewayId: !Ref Igw }
+  SubnetRouteTable:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Condition: NewNetwork
+    Properties: { SubnetId: !Ref Subnet, RouteTableId: !Ref RouteTable }
+
+  SecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Metadata:
+      # VpcId выбирается условием: при пустом ExistingVpcId используется своя VPC (линтер видит только пустое умолчание)
+      cfn-lint: { config: { ignore_checks: [W1030] } }
+    Properties:
+      GroupDescription: On-premise - 443 and 7107 for everyone, 22 only from SshCidr
+      VpcId: !If [NewNetwork, !Ref Vpc, !Ref ExistingVpcId]
+      SecurityGroupIngress:
+        - { IpProtocol: tcp, FromPort: 443, ToPort: 443, CidrIp: 0.0.0.0/0, Description: HTTPS }
+        - { IpProtocol: tcp, FromPort: 7107, ToPort: 7107, CidrIp: 0.0.0.0/0, Description: Controller tunnels }
+        - { IpProtocol: tcp, FromPort: 22, ToPort: 22, CidrIp: !Ref SshCidr, Description: SSH from SshCidr }
+      Tags: [{ Key: Name, Value: !Sub "${AWS::StackName}-sg" }]
+
+  # ---- IAM: role of the instance, least privilege, no access keys anywhere ----
+  InstanceRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - { Effect: Allow, Principal: { Service: ec2.amazonaws.com }, Action: "sts:AssumeRole" }
+      Policies:
+        - PolicyName: route53-certificate-dns01
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: ["route53:ListHostedZonesByName", "route53:GetChange"]
+                Resource: "*"
+              - Effect: Allow
+                Action: ["route53:ChangeResourceRecordSets", "route53:ListResourceRecordSets"]
+                Resource: !Sub
+                  - "arn:${AWS::Partition}:route53:::hostedzone/${ZoneId}"
+                  - ZoneId: !If [NewZone, !Ref Zone, !Ref HostedZoneId]
+        - PolicyName: own-ssm-parameters
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: ["ssm:PutParameter"]
+                Resource: !Sub "arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/onprem/${AWS::StackName}/*"
+  InstanceProfile:
+    Type: AWS::IAM::InstanceProfile
+    Properties: { Roles: [!Ref InstanceRole] }
+
+  # ---- DNS ----
+  Zone:
+    Type: AWS::Route53::HostedZone
+    Condition: NewZone
+    Properties: { Name: !Ref Domain }
+  RecordRoot:
+    Type: AWS::Route53::RecordSet
+    Properties:
+      HostedZoneId: !If [NewZone, !Ref Zone, !Ref HostedZoneId]
+      Name: !Ref Domain
+      Type: A
+      TTL: "300"
+      ResourceRecords: [!Ref ElasticIp]
+  RecordWild:
+    Type: AWS::Route53::RecordSet
+    Properties:
+      HostedZoneId: !If [NewZone, !Ref Zone, !Ref HostedZoneId]
+      Name: !Sub "*.${Domain}"
+      Type: A
+      TTL: "300"
+      ResourceRecords: [!Ref ElasticIp]
+  RecordSsh:
+    Type: AWS::Route53::RecordSet
+    Properties:
+      HostedZoneId: !If [NewZone, !Ref Zone, !Ref HostedZoneId]
+      Name: !Sub "*.ssh.${Domain}"
+      Type: A
+      TTL: "300"
+      ResourceRecords: [!Ref ElasticIp]
+  RecordHttp:
+    Type: AWS::Route53::RecordSet
+    Properties:
+      HostedZoneId: !If [NewZone, !Ref Zone, !Ref HostedZoneId]
+      Name: !Sub "*.http.${Domain}"
+      Type: A
+      TTL: "300"
+      ResourceRecords: [!Ref ElasticIp]
+  RecordApps:
+    Type: AWS::Route53::RecordSet
+    Properties:
+      HostedZoneId: !If [NewZone, !Ref Zone, !Ref HostedZoneId]
+      Name: !Sub "*.apps.${Domain}"
+      Type: A
+      TTL: "300"
+      ResourceRecords: [!Ref ElasticIp]
+
+  # ---- Instance ----
+  ElasticIp:
+    Type: AWS::EC2::EIP
+    Properties:
+      Domain: vpc
+      Tags: [{ Key: Name, Value: !Sub "${AWS::StackName}-eip" }]
+  Instance:
+    Type: AWS::EC2::Instance
+    Properties:
+      ImageId: !Ref ImageId
+      InstanceType: !Ref InstanceType
+      SubnetId: !If [NewNetwork, !Ref Subnet, !Ref ExistingSubnetId]
+      SecurityGroupIds: [!Ref SecurityGroup]
+      KeyName: !If [HasKey, !Ref KeyName, !Ref "AWS::NoValue"]
+      IamInstanceProfile: !Ref InstanceProfile
+      # user-data содержит параметры установки; IMDSv1 отключён, чтобы его нельзя было прочитать через SSRF
+      MetadataOptions: { HttpTokens: required, HttpPutResponseHopLimit: 1, HttpEndpoint: enabled }
+      BlockDeviceMappings:
+        - DeviceName: /dev/sda1
+          Ebs: { VolumeSize: 30, VolumeType: gp3, Encrypted: true, DeleteOnTermination: true }
+      Tags: [{ Key: Name, Value: !Ref "AWS::StackName" }]
+      UserData:
+        Fn::Base64: |
+          #cloud-config
+          # ЗАГЛУШКА: настоящий текст подставит build.sh (Q4b.3)
+          runcmd: [ "true" ]
+  DataVolume:
+    Type: AWS::EC2::Volume
+    DeletionPolicy: Snapshot
+    UpdateReplacePolicy: Snapshot
+    Properties:
+      # зона берётся у самого инстанса: шаблон не привязан к конкретной зоне
+      AvailabilityZone: !GetAtt Instance.AvailabilityZone
+      Size: !Ref DataDiskGb
+      VolumeType: gp3
+      Encrypted: true
+      Tags: [{ Key: Name, Value: !Sub "${AWS::StackName}-data" }]
+  DataAttach:
+    Type: AWS::EC2::VolumeAttachment
+    Properties: { Device: /dev/sdf, InstanceId: !Ref Instance, VolumeId: !Ref DataVolume }
+  EipAssoc:
+    Type: AWS::EC2::EIPAssociation
+    Properties: { InstanceId: !Ref Instance, AllocationId: !GetAtt ElasticIp.AllocationId }
+
+Outputs:
+  Url:
+    Description: Address of the cloud (works after the domain is delegated and the certificate is issued)
+    Value: !Sub "https://${Domain}"
+  PublicIp:
+    Description: Elastic IP of the instance
+    Value: !Ref ElasticIp
+  NameServers:
+    Description: Delegate the domain to these name servers at your registrar (empty when an existing zone is used)
+    Value: !If [NewZone, !Join [", ", !GetAtt Zone.NameServers], "existing zone - nothing to delegate"]
+  InstanceId:
+    Value: !Ref Instance
+  AdminLogin:
+    Description: Administrator login
+    Value: !Ref AdminEmail
