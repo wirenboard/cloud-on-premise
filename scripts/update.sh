@@ -121,8 +121,7 @@ compose pull || {
     exit 1
 }
 
-# Dumps of make update are named after the version they hold and thinned only among
-# that version: an admin's own make backup dumps and the last dump of an older version stay.
+# Thinned only within one version: make backup dumps and an older version's last dumps stay.
 ts="$(date +%Y%m%d-%H%M%S)"
 BACKUP_TS="$ts" "$MAKE" backup
 [ -s "backups/pg-$ts.sql.gz" ] || {
@@ -192,7 +191,7 @@ backend_up || case $? in
 esac
 record_run "$VERSION"
 
-# The services that wait for a healthy backend start only now; a crash shows as a restart.
+# Services that wait for a healthy backend start after it; a crash shows as a restart.
 say "------ Checking that the other services stay up ------" "$NC"
 sleep "$SERVICES_SETTLE"
 read -ra ids <<< "$(compose ps -aq | tr '\n' ' ')"
