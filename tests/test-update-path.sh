@@ -25,6 +25,7 @@ case "$*" in
         if [ -e "$CALLS.pulled" ]; then printf '%b' "${FAKE_PSQL_AFTER_PULL-${FAKE_PSQL:-}}"
         else printf '%b' "${FAKE_PSQL:-}"; fi ;;
     *"compose pull"*) : > "$CALLS.pulled" ;;
+    inspect*) echo "${FAKE_BACKEND_STATE:-running healthy 0}" ;;
     *"compose ps -a"*) printf '%s\n' ${FAKE_IMAGES:-} ;;
     *"compose ps"*) printf '%s\n' ${FAKE_RUNNING-${FAKE_IMAGES:-}} ;;
     *"compose config"*) printf 'name: onprem\nservices: {}\nvolumes:\n  postgresData:\n    name: %s\n  timescaleData:\n    name: onprem_timescaleData\n' \
@@ -33,18 +34,25 @@ case "$*" in
 esac
 exit 0
 SH
-# make: logs the target; `backup` adds a dump named after $FAKE_DUMP_TIME, as migration/upgrade.sh does.
+# `backup` writes pg-$BACKUP_TS as migration/upgrade.sh does; $FAKE_ADMIN_DUMP is an admin's dump finishing meanwhile.
 cat > "$FAKE/fake-make" <<'SH'
 #!/usr/bin/env bash
 printf 'make %s%s\n' "$*" "${UPDATE_FILES_PULLED:+ (files pulled)}" >> "$CALLS"
-if [ "$1" = backup ]; then mkdir -p backups && : > "backups/pg-${FAKE_DUMP_TIME:-20261126-120000}.sql.gz"; fi
+if [ "$1" = backup ]; then
+    mkdir -p backups && echo dump > "backups/pg-${BACKUP_TS:-20990101-000000}.sql.gz"
+    if [ -n "${FAKE_ADMIN_DUMP:-}" ]; then echo admin > "backups/$FAKE_ADMIN_DUMP"; fi
+fi
+SH
+cat > "$FAKE/date" <<'SH'
+#!/usr/bin/env bash
+echo "${FAKE_DUMP_TIME:-20261126-120000}"
 SH
 # git: on a branch unless $FAKE_DETACHED; `pull` fails when $FAKE_GIT_FAIL is set.
 cat > "$FAKE/git" <<'SH'
 #!/usr/bin/env bash
 printf 'git %s\n' "$*" >> "$CALLS"
 case "$1" in
-    rev-parse) [ -z "${FAKE_NO_GIT:-}" ] ;;
+    rev-parse) if [ -n "${FAKE_NO_GIT:-}" ]; then echo "${FAKE_OUTER_REPO:-}"; else pwd -P; fi ;;
     symbolic-ref) [ -z "${FAKE_DETACHED:-}" ] ;;
     pull) [ -z "${FAKE_GIT_FAIL:-}" ] ;;
     describe) echo v2.1.0 ;;
@@ -200,7 +208,7 @@ check "exits zero" $rc
 check "checks logins, then env, certs, pull, backup, stop, Grafana duplicates, start, metrics schema" \
     "$(in_order 'exec -T postgres psql' 'make generate-env' 'make check-certs' 'compose pull' 'make backup' \
         'compose down --remove-orphans' 'delete_duplicate_grafana_orgs --apply' \
-        'compose up -d --build --remove-orphans' 'compose up -d --wait --wait-timeout 900 backend' \
+        'compose up -d --build --remove-orphans' 'inspect' \
         'make check-metrics-schema'; echo $?)"
 check "checks the logins again right before the stop" \
     "$([ "$(grep -c 'exec -T postgres psql' "$CALLS")" -eq 2 ] &&
@@ -249,8 +257,16 @@ printf '2.1.0\n' > VERSION
 for t in 20261127-100000 20261127-110000 20261127-120000 20261127-130000; do
     FAKE_IMAGES="$(img 2.1.0-testing)" FAKE_DUMP_TIME=$t update >/dev/null
 done
+FAKE_IMAGES="$(img 2.1.0)" FAKE_DUMP_TIME=20261128-100000 update >/dev/null
+check "the release keeps its fresh dump next to the dumps of its -testing builds" \
+    "$([ -s backups/pg-update-2.1.0-20261128-100000.sql.gz ] && [ "$(find backups -maxdepth 1 -name 'pg-update-2.1.0-testing-*' | wc -l | tr -d ' ')" -eq 3 ] && echo 0 || echo 1)"
 check "rebuilds of the new version keep the last dump of the old one" \
     "$([ -e backups/pg-update-2.0.1-20261126-130000.sql.gz ] && [ "$(find backups -maxdepth 1 -name 'pg-update-2.1.0-testing-*' | wc -l | tr -d ' ')" -eq 3 ] && echo 0 || echo 1)"
+
+setup 2.1.0
+out="$(FAKE_IMAGES="$(img 2.0.1)" FAKE_DUMP_TIME=20261126-130000 FAKE_ADMIN_DUMP=pg-20261126-130005.sql.gz update)"
+check "an admin's dump finishing at the same time is neither renamed nor taken for the update's" \
+    "$([ "$(cat backups/pg-20261126-130005.sql.gz)" = admin ] && [ "$(cat backups/pg-update-2.0.1-20261126-130000.sql.gz)" = dump ] && echo 0 || echo 1)"
 
 setup 2.1.0
 cat > "$WORK/no-dump-make" <<'SH'
@@ -274,11 +290,17 @@ check "and names the dump to roll back to" "$(printf '%s' "$out" | grep -q 'back
 check "records no version" "$([ -e .last-run-version ] && echo 1 || echo 0)"
 
 setup 2.1.0
-out="$(FAKE_IMAGES="$(img 2.0.1)" FAKE_FAIL='wait-timeout' update)"; rc=$?
-check "a backend that never gets healthy, e.g. a failed migration, fails the update" "$([ $rc -ne 0 ] && echo 0 || echo 1)"
+out="$(FAKE_IMAGES="$(img 2.0.1)" FAKE_BACKEND_STATE='restarting unhealthy 2' update)"; rc=$?
+check "a backend that restarts, e.g. on a failed migration, fails the update" "$([ $rc -ne 0 ] && echo 0 || echo 1)"
 check "with no success line and no version recorded" \
     "$(printf '%s' "$out" | grep -q 'The cloud runs' || [ -e .last-run-version ] && echo 1 || echo 0)"
 check "and tells to fix the cause and run make update again" "$(printf '%s' "$out" | grep -q "run 'make update' again"; echo $?)"
+setup 2.1.0
+out="$(FAKE_IMAGES="$(img 2.0.1)" FAKE_BACKEND_STATE='running unhealthy 0' BACKEND_WAIT=0 update)"; rc=$?
+check "a backend still migrating when the wait ends fails the update with no version recorded" \
+    "$([ $rc -ne 0 ] && [ ! -e .last-run-version ] && echo 0 || echo 1)"
+check "and tells not to run make update while it migrates" \
+    "$(printf '%s' "$out" | grep -q "do not run 'make update' until it ends"; echo $?)"
 
 setup 2.1.0
 out="$(FAKE_IMAGES="$(img 2.0.1)" FAKE_FAIL='prune' update)"; rc=$?
@@ -299,6 +321,10 @@ check "a compose file that does not parse is named so" \
 setup 2.1.0
 out="$(FAKE_NO_GIT=1 first_pass)"; rc=$?
 check "files that are not a git clone: no git pull, updates to them" \
+    "$([ $rc -eq 0 ] && ! grep -q 'git pull' "$CALLS" && printf '%s' "$out" | grep -q 'not a git clone'; echo $?)"
+setup 2.1.0
+out="$(FAKE_NO_GIT=1 FAKE_OUTER_REPO="$WORK" first_pass)"; rc=$?
+check "files unpacked inside another git work tree: that repository is not pulled" \
     "$([ $rc -eq 0 ] && ! grep -q 'git pull' "$CALLS" && printf '%s' "$out" | grep -q 'not a git clone'; echo $?)"
 
 echo

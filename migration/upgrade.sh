@@ -10,7 +10,7 @@ ENV_FILE="$ENV_FILE_DEFAULT"
 BACKUP_DIR="backups"
 MIGRATION_DIR="migration"
 VERSION="$(cat VERSION)"
-TS="$(date +%Y%m%d-%H%M%S)"
+TS="${BACKUP_TS:-$(date +%Y%m%d-%H%M%S)}"
 
 RED='\033[0;31m'; GREEN='\033[0;32m'; YELLOW='\033[0;33m'; NC='\033[0m'
 say() { printf "%b%s%b\n" "$2" "$1" "$NC"; }

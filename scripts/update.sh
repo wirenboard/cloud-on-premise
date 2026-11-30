@@ -10,7 +10,8 @@ RED='\033[0;31m'; GREEN='\033[0;32m'; YELLOW='\033[0;33m'; NC='\033[0m'
 say() { printf "%b%s%b\n" "$2" "$1" "$NC"; }
 
 if [ -z "${UPDATE_FILES_PULLED:-}" ]; then
-    if ! git rev-parse --git-dir >/dev/null 2>&1; then
+    # A release unpacked inside another work tree (e.g. dotfiles in the home) is not its clone.
+    if [ "$(git rev-parse --show-toplevel 2>/dev/null)" != "$(pwd -P)" ]; then
         say "The files are not a git clone: updating to them as they are, without git pull." "$YELLOW"
     elif git symbolic-ref -q HEAD >/dev/null; then
         say "------ Release files: git pull ------" "$NC"
@@ -32,6 +33,7 @@ UPDATE_FROM="2.0.1"
 ONE_TIME_BELOW="2.1.0"
 LOGIN_CHECK="upgrade/2.1.0/logins-differ-only-by-case.sql"
 KEEP_DUMPS=3
+BACKEND_WAIT="${BACKEND_WAIT:-1800}"
 
 compose() { VERSION="$VERSION" docker compose "$@"; }
 export VERSION
@@ -120,18 +122,16 @@ compose pull || {
 
 # Dumps of make update are named after the version they hold and thinned only among
 # that version: an admin's own make backup dumps and the last dump of an older version stay.
-mkdir -p backups
-dumps_before="$(find backups -maxdepth 1 -name 'pg-*.sql.gz' | sort)"
-"$MAKE" backup
-new_dump="$(find backups -maxdepth 1 -name 'pg-*.sql.gz' | sort |
-    { grep -vxF -e "$dumps_before" || true; } | tail -1)"
-[ -n "$new_dump" ] || {
+ts="$(date +%Y%m%d-%H%M%S)"
+BACKUP_TS="$ts" "$MAKE" backup
+[ -s "backups/pg-$ts.sql.gz" ] || {
     say "ERROR: the database dump was not written; $running keeps running, nothing was switched." "$RED"
     exit 1
 }
-dump="backups/pg-update-${running}-$(basename "$new_dump" | sed -E 's/^pg-(.*)\.sql\.gz$/\1/').sql.gz"
-mv -- "$new_dump" "$dump"
-find backups -maxdepth 1 -name "pg-update-${running}-*.sql.gz" | sort |
+dump="backups/pg-update-${running}-$ts.sql.gz"
+mv -- "backups/pg-$ts.sql.gz" "$dump"
+# The digit keeps the dumps of 2.1.0 apart from those of 2.1.0-testing.
+find backups -maxdepth 1 -name "pg-update-${running}-[0-9]*.sql.gz" | sort |
     awk -v keep="$KEEP_DUMPS" '{ all[NR] = $0 } END { for (i = 1; i <= NR - keep; i++) print all[i] }' |
     while IFS= read -r old; do rm -f -- "$old"; done
 say "Database dump: $dump" "$GREEN"
@@ -167,8 +167,29 @@ if [ "$one_time" = 1 ]; then
 fi
 
 compose up -d --build --remove-orphans || failed "the containers of $VERSION did not start"
-# The backend migrates the database on start; up -d returns before that is done.
-compose up -d --wait --wait-timeout 900 backend || failed "the backend of $VERSION did not become healthy"
+# The backend migrates before it serves, and its healthcheck turns unhealthy while a long
+# migration still runs, which `up --wait` takes for a failure: only a restart is one.
+say "------ Waiting for the backend to migrate the database and start ------" "$NC"
+backend_up() {
+    local end=$((SECONDS + BACKEND_WAIT)) state
+    while [ "$SECONDS" -lt "$end" ]; do
+        state="$(docker inspect -f '{{.State.Status}} {{if .State.Health}}{{.State.Health.Status}}{{end}} {{.RestartCount}}' \
+            "$(compose ps -q backend)" 2>/dev/null || true)"
+        case "$state" in
+            "running healthy "*) return 0 ;;
+            *" "[1-9]*) return 1 ;;
+        esac
+        sleep 5
+    done
+    return 2
+}
+backend_up || case $? in
+    2) say "ERROR: the backend of $VERSION is not up after $((BACKEND_WAIT / 60)) minutes; it may still be migrating." "$RED"
+       say "Follow 'docker compose logs -f backend' and do not run 'make update' until it ends;" "$YELLOW"
+       say "once it is healthy, the cloud runs $VERSION. A dump taken before the update: $dump." "$YELLOW"
+       exit 1 ;;
+    *) failed "the backend of $VERSION restarted instead of starting (see 'docker compose logs backend')" ;;
+esac
 record_run "$VERSION"
 "$MAKE" check-metrics-schema
 say "The cloud runs $VERSION." "$GREEN"
