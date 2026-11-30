@@ -32,7 +32,8 @@ Traefik (443) — `https://metrics-ingest.your-domain.com` (Telegraf, mTLS), а
 | timescale (TimescaleDB) | — | нет | Хранилище метрик контроллеров, только внутри docker-сети; host-порт не публикуется |
 | telegraf | — | нет | Приём метрик с контроллеров; доступен через Traefik: `https://metrics-ingest.your-domain.com` (mTLS) |
 | clients-grafana (Grafana) | — | нет | Пользовательские дашборды метрик; доступна через Traefik: `https://metrics.your-domain.com` |
-| seaweedfs | — | нет | Объектное хранилище, только внутри сети |
+| seaweedfs | — | нет | Объектное хранилище, только в отдельной сети `<DOCKER_NET_NAME>_storage`: её видят только backend, воркеры и scheduler |
+| branding-init | — | нет | Одноразовый запуск: передаёт каталог `branding/` пользователю backend |
 | backend / agent_backend / tunnel-webhooks-backend | — | нет | API (`:8000`), доступны Traefik'у, tunnel_auth, frontend и tunnel (webhook) |
 | webssh | — | нет | SSH-в-браузере (`:8888`), проксируется через tunnel_auth — внутренний сервис авторизации туннельных подключений |
 | frontend | — | нет | SPA, доступен только Traefik'у |
@@ -144,7 +145,8 @@ _Легенда: **красный** — публичные порты (откр�
 | Дашборды метрик | Браузер оператора | Traefik → Grafana (`metrics.your-domain.com`) | 443 | вход |
 | Туннели контроллеров | **Контроллер WB** | tunnel (FRP) | 7107 | **вход** (контроллер дозванивается в облако) |
 | Tunnel dashboard | Браузер админа | tunnel | 7501 | вход (опц., см. §7) |
-| БД / кэш / хранилище / метрики | backend, worker, telegraf, grafana | postgres / redis / seaweedfs / timescale | — | внутри сети |
+| БД / кэш / метрики | backend, worker, telegraf, grafana | postgres / redis / timescale | — | внутри сети |
+| Хранилище | backend, воркеры, scheduler | seaweedfs | — | отдельная внутренняя сеть |
 | **Метрики к WB** | backend | `on-premise-metrics.wirenboard.cloud` | 443 | **исход (egress)** — только в бесплатной (FREE) версии |
 | Почта | backend | SMTP (`EMAIL_HOST`) | `EMAIL_PORT` (в примере 587) | исход — только при `EMAIL_ENABLED=True` |
 

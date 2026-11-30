@@ -125,7 +125,7 @@ check "an empty value never reaches webssh — its default is passed instead" \
 echo
 echo "the rest of the backend settings"
 render ''
-check "agent_backend gets 2 minutes to finish long polls on stop" \
+check "agent_backend gets 2m10s to finish long polls on stop" \
     "$(holds "s['agent_backend'].get('stop_grace_period') == '2m10s'")"
 check "the backend and the workers get 30 seconds to stop" \
     "$(holds "all(s[n].get('stop_grace_period') == '30s' for n in ('backend', 'tunnel-webhooks-backend', 'worker', 'worker-metrics', 'worker-grafana', 'worker-email'))")"
@@ -136,6 +136,51 @@ check "the WB-internal telemetry flag is not in the shipped compose" \
 render 'EMAIL_FALLBACK_URLS=smtp+tls://u:p@relay.example.com:587'
 check "and EMAIL_FALLBACK_URLS is taken from .env" \
     "$(holds "env('worker-email')['EMAIL_FALLBACK_URLS'].startswith('smtp+tls://')")"
+
+echo
+echo "bundled S3 storage"
+render $'MINIO_ROOT_USER=legacy_user\nMINIO_ROOT_PASSWORD=legacy_password_123'
+check "no MinIO or mc image is left" \
+    "$(holds "not any(('minio' in v.get('image', '').lower() or '/mc:' in v.get('image', '')) for v in s.values())")"
+check "every backend container gets MINIO_ROOT_* as its S3 keys and talks to seaweedfs" \
+    "$(holds "all(env(b)['AWS_ACCESS_KEY_ID'] == 'legacy_user' and env(b)['AWS_SECRET_ACCESS_KEY'] == 'legacy_password_123' and env(b)['AWS_S3_ENDPOINT_URL'] == 'http://seaweedfs:8333' for b in $BACKENDS)")"
+check "seaweedfs takes the same keys" \
+    "$(holds "env('seaweedfs')['AWS_ACCESS_KEY_ID'] == 'legacy_user' and env('seaweedfs')['AWS_SECRET_ACCESS_KEY'] == 'legacy_password_123'")"
+check "seaweedfs is on the storage network alone" "$(holds "sorted(s['seaweedfs']['networks']) == ['storage']")"
+check "the storage network is joined only by the backend containers" \
+    "$(holds "sorted(n for n, v in s.items() if 'storage' in (v.get('networks') or {}) and n != 'seaweedfs') == sorted($BACKENDS)")"
+check "the backend containers stay on the main network too" \
+    "$(holds "all('default' in s[b]['networks'] for b in $BACKENDS)")"
+check "seaweedfs signs filer and volume access with keys made at start" \
+    "$(holds "all(k in ' '.join(s['seaweedfs']['entrypoint']) for k in ('WEED_JWT_FILER_SIGNING_KEY', 'WEED_JWT_FILER_SIGNING_READ_KEY', 'WEED_JWT_SIGNING_KEY', 'WEED_JWT_SIGNING_READ_KEY'))")"
+check "the backend waits for a healthy seaweedfs" \
+    "$(holds "s['backend']['depends_on']['seaweedfs']['condition'] == 'service_healthy' and 'healthcheck' in s['seaweedfs']")"
+check "the archives live on the named volume" \
+    "$(holds "any(m.get('source') == 'seaweedfsData' and m.get('target') == '/data' for m in s['seaweedfs']['volumes'])")"
+
+eval "$(grep '^DATA_SERVICES_RE=' "$ROOT/migration/upgrade.sh")"
+check "upgrade.sh keeps seaweedfs up as data, not as the application" \
+    "$([[ seaweedfs =~ $DATA_SERVICES_RE ]] && ! [[ backend =~ $DATA_SERVICES_RE ]]; echo $?)"
+check "make restart removes the containers of services the files no longer list (2.0.x MinIO)" \
+    "$(awk '/^restart:/{f=1; next} f && /^[a-z]/{exit} f' "$ROOT/Makefile" | grep -q 'docker compose down --remove-orphans'; echo $?)"
+
+keys_case() { # existing .env content -> the S3 keys generate-s3-keys leaves
+    rm -rf "$WORK/keys"; mkdir -p "$WORK/keys/scripts"
+    cp "$ROOT/Makefile" "$ROOT/.env.example" "$ROOT/VERSION" "$WORK/keys/"
+    cp "$ROOT/scripts/env.sh" "$WORK/keys/scripts/"
+    printf 'ABSOLUTE_SERVER=cloud.example.com\n%s' "$1" > "$WORK/keys/.env"
+    make -C "$WORK/keys" generate-s3-keys >/dev/null 2>&1
+    grep -E '^MINIO_ROOT_(USER|PASSWORD)=' "$WORK/keys/.env" | tr '\n' ' '
+}
+first="$(keys_case '')"
+check "a fresh .env gets S3 keys" \
+    "$([[ $first =~ ^MINIO_ROOT_USER=[A-Za-z0-9]{20}\ MINIO_ROOT_PASSWORD=[A-Za-z0-9]{40}\ $ ]] && echo 0 || echo 1)"
+check "the keys are random" "$([ "$(keys_case '')" != "$first" ] && echo 0 || echo 1)"
+check "keys already in .env are kept" \
+    "$([ "$(keys_case $'MINIO_ROOT_USER=legacy_user\nMINIO_ROOT_PASSWORD=legacy_password_123\n')" = \
+        "MINIO_ROOT_USER=legacy_user MINIO_ROOT_PASSWORD=legacy_password_123 " ] && echo 0 || echo 1)"
+check "generate-env runs it" \
+    "$(awk '/^generate-env:/{f=1; next} f && /^[a-z]/{exit} f && /generate-s3-keys/{found=1} END {exit !found}' "$ROOT/Makefile"; echo $?)"
 
 echo
 if [ "$failures" -eq 0 ]; then echo "all compose env checks passed"; else echo "$failures compose env check(s) failed"; exit 1; fi

@@ -22,25 +22,6 @@ check() { # description, then the command that has to succeed
 }
 is() { [ "$1" = "$2" ]; }
 has() { [[ $1 =~ $2 ]]; }
-lacks() { ! has "$@"; }
-
-echo "generate-env"
-keys_case() { # existing .env content -> prints the S3 keys generate-s3-keys leaves
-    rm -rf "$WORK/keys"; mkdir -p "$WORK/keys/scripts"
-    cp "$ROOT/Makefile" "$ROOT/.env.example" "$ROOT/VERSION" "$WORK/keys/"
-    cp "$ROOT/scripts/env.sh" "$WORK/keys/scripts/"
-    printf 'ABSOLUTE_SERVER=cloud.example.com\n%s' "$1" > "$WORK/keys/.env"
-    make -C "$WORK/keys" generate-s3-keys >/dev/null 2>&1
-    grep -E '^MINIO_ROOT_(USER|PASSWORD)=' "$WORK/keys/.env" | tr '\n' ' '
-}
-first="$(keys_case '')"
-check "a fresh .env gets S3 keys" has "$first" '^MINIO_ROOT_USER=[A-Za-z0-9]{20} MINIO_ROOT_PASSWORD=[A-Za-z0-9]{40} $'
-check "the keys are random" lacks "$(keys_case '')" "^$first\$"
-check "generate-env runs it" \
-    awk '/^generate-env:/{f=1; next} f && /^[a-z]/{exit} f && /generate-s3-keys/{found=1} END {exit !found}' "$ROOT/Makefile"
-check "keys already in .env are kept" \
-    is "$(keys_case $'MINIO_ROOT_USER=legacy_user\nMINIO_ROOT_PASSWORD=legacy_password_123\n')" \
-       "MINIO_ROOT_USER=legacy_user MINIO_ROOT_PASSWORD=legacy_password_123 "
 
 # A 2.0.x .env: the storage credentials still carry the MinIO names.
 mkdir -p "$WORK/stack" "$WORK/old"
@@ -55,28 +36,13 @@ EOF
 cp "$WORK/stack/.env" "$WORK/old/"
 
 echo
-echo "compose"
-config="$(compose config --format json 2>/dev/null)"
-query() { printf '%s' "$config" | python3 -c "import json, sys; s = json.load(sys.stdin)['services']; print($1)"; }
-check "no MinIO or mc image is left" lacks "$(query '"\n".join(v.get("image", "") for v in s.values())')" '[Mm][Ii][Nn][Ii][Oo]|/mc:'
-check "backend gets MINIO_ROOT_USER as its S3 key" is "$(query 's["backend"]["environment"]["AWS_ACCESS_KEY_ID"]')" legacy_user
-check "backend talks to seaweedfs" is "$(query 's["backend"]["environment"]["AWS_S3_ENDPOINT_URL"]')" http://seaweedfs:8333
-check "backend and tunnel wait for the storage" \
-    is "$(query '" ".join(sorted(n for n, v in s.items() if "seaweedfs" in v.get("depends_on", {})))')" "backend tunnel"
-
-# upgrade.sh keeps these running while the application is stopped for the migration.
-eval "$(grep '^DATA_SERVICES_RE=' "$ROOT/migration/upgrade.sh")"
-check "upgrade.sh treats seaweedfs as data" has seaweedfs "$DATA_SERVICES_RE"
-check "upgrade.sh still treats backend as the application" lacks backend "$DATA_SERVICES_RE"
-
-echo
 echo "update from 2.0.1"
 git -C "$ROOT" show v2.0.1:docker-compose.yml > "$WORK/old/docker-compose.yml"
 (cd "$WORK/old" && docker compose -p "$PROJECT" up -d --wait minio >/dev/null 2>&1 &&
                    docker compose -p "$PROJECT" up minio-client >/dev/null 2>&1)
 service_containers() { docker ps -aq --filter "label=com.docker.compose.project=$PROJECT" --filter "label=com.docker.compose.service=$1"; }
 check "2.0.1 MinIO is up before the update" has "$(service_containers minio)" .
-# The very `down` `make restart` and scripts/update.sh run, against the 2.1.0 files.
+# The very `down` of `make restart`, against the 2.1.0 files.
 down_cmd="$(awk '/^restart:/{f=1; next} f && /^[a-z]/{exit} f' "$ROOT/Makefile" | grep -o 'docker compose down[^&;]*')"
 check "make restart has a docker compose down" has "$down_cmd" .
 (cd "$WORK/stack" && export COMPOSE_PROJECT_NAME="$PROJECT" VERSION=test && eval "$down_cmd") >/dev/null 2>&1
@@ -89,7 +55,7 @@ echo "storage"
 check "seaweedfs becomes healthy" compose up -d --wait seaweedfs
 
 probe() {
-    docker run --rm -i --network "${PROJECT}_net" python:3.12-alpine sh -c \
+    docker run --rm -i --network "${PROJECT}_net_storage" python:3.12-alpine sh -c \
         'pip install -q --root-user-action=ignore --disable-pip-version-check boto3 >/dev/null 2>&1 && python - "$@"' -- "$@"
 }
 
@@ -143,6 +109,19 @@ check "the filer does not serve it without a token" is "$(field filer-get)" 401
 check "the filer does not take writes without a token" is "$(field filer-put)" 401
 check "the built-in default credentials are refused" is "$(field default-creds)" rejected
 is "$(field upload)" ok || printf '%s\n' "$out" | tail -5
+
+# The master HTTP and the gRPC ports take bucket and volume commands without a key.
+compose up -d --wait redis >/dev/null 2>&1
+reach="$(docker run --rm --network "${PROJECT}_net" python:3.12-alpine python -c '
+import socket
+for port in (9333, 8333, 8888, 18888, 19333):
+    try:
+        socket.create_connection(("seaweedfs", port), timeout=3).close(); print(port, "open")
+    except OSError:
+        print(port, "closed")
+' 2>&1)"
+check "a container on the main network reaches no storage port" is "$(printf '%s\n' "$reach" | grep -c ' open$')" 0
+check "and the probe itself ran" is "$(printf '%s\n' "$reach" | grep -c ' closed$')" 5
 
 weed_shell() {
     echo "$1" | compose run --rm -T --no-deps --entrypoint weed seaweedfs \

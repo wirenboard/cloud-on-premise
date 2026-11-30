@@ -78,6 +78,9 @@ x-backend-common-env: &backend-common-env
   FOOTER_SITE_LABEL_EN:
   CARTO_API_KEY:
 
+# Only these reach the storage: its master and gRPC ports take commands without a key.
+x-s3-client-networks: &s3-client-networks [default, storage]
+
 x-backend-healthcheck: &backend-healthcheck
   test: ["CMD", "curl", "-f", "http://localhost:8000/api/v1/healthchecks/db/"]
   interval: 10s
@@ -253,8 +256,6 @@ services:
     depends_on:
       redis:
         condition: service_healthy
-      seaweedfs:
-        condition: service_healthy
       tunnel-webhooks-backend:
         condition: service_healthy
 
@@ -371,6 +372,7 @@ services:
     logging: *default-logging
     restart: always
     stop_grace_period: 30s
+    networks: *s3-client-networks
     environment:
       <<: *backend-common-env
     volumes:
@@ -408,6 +410,7 @@ services:
     logging: *default-logging
     restart: always
     stop_grace_period: 30s
+    networks: *s3-client-networks
     environment:
       <<: *backend-common-env
     healthcheck: *backend-healthcheck
@@ -427,6 +430,7 @@ services:
     restart: always
     # Above UVICORN_TIMEOUT_GRACEFUL_SHUTDOWN of the image (120s): agent long polls finish instead of being cut.
     stop_grace_period: 2m10s
+    networks: *s3-client-networks
     environment:
       <<: *backend-common-env
     labels:
@@ -451,6 +455,7 @@ services:
     logging: *default-logging
     restart: always
     stop_grace_period: 30s
+    networks: *s3-client-networks
     environment:
       <<: *backend-common-env
       QUEUE: default_queue
@@ -467,6 +472,7 @@ services:
     logging: *default-logging
     restart: always
     stop_grace_period: 30s
+    networks: *s3-client-networks
     environment:
       <<: *backend-common-env
       QUEUE: metrics_queue
@@ -484,6 +490,7 @@ services:
     logging: *default-logging
     restart: always
     stop_grace_period: 30s
+    networks: *s3-client-networks
     environment:
       <<: *backend-common-env
       GRAFANA_DEFAULT_DASHBOARD_UPDATE_PARALLELISM: 12
@@ -502,6 +509,7 @@ services:
     logging: *default-logging
     restart: always
     stop_grace_period: 30s
+    networks: *s3-client-networks
     environment:
       <<: *backend-common-env
       QUEUE: email_queue
@@ -517,6 +525,7 @@ services:
     image: ghcr.io/wirenboard/on-premise/wbc-scheduler:${VERSION}
     logging: *default-logging
     restart: always
+    networks: *s3-client-networks
     environment:
       <<: *backend-common-env
       GRAFANA_DEFAULT_DASHBOARD_UPDATE_PARALLELISM: 12
@@ -574,6 +583,7 @@ services:
     volumes:
       - seaweedfsData:/data
     restart: always
+    networks: [storage]
     environment:
       AWS_ACCESS_KEY_ID: ${MINIO_ROOT_USER:-minio_login}
       AWS_SECRET_ACCESS_KEY: ${MINIO_ROOT_PASSWORD:-minio_pass}
@@ -595,12 +605,15 @@ services:
       test: ["CMD", "curl", "-sf", "http://localhost:8333/healthz"]
       interval: 5s
       timeout: 3s
+      start_period: 30s
       retries: 12
 
 
 networks:
   default:
     name: ${DOCKER_NET_NAME:-wb_net}
+  storage:
+    name: ${DOCKER_NET_NAME:-wb_net}_storage
 
 volumes:
   timescaleData: {}
