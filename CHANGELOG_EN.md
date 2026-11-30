@@ -6,7 +6,7 @@ All notable changes to this project are documented in this file.
 
 ### Before the update
 
-- From 2.0.1, update once with `git pull && make update`; after that `make update` is enough: it downloads the release files and images itself, dumps the main database and only then switches the version; when the backend of the new release does not come up, `make update` fails.
+- From 2.0.1, update once with `git pull && make update`; after that `make update` is enough: it downloads the release files and images itself, dumps the main database and only then switches the version; when the backend or another service of the new release does not come up, `make update` fails.
 - The dump does not cover the metrics database, and once TimescaleDB is upgraded 2.0.1 no longer starts on it. To be able to roll back, take a snapshot of the server or a copy of the volumes (README, "Updating").
 - Logins that differ only by letter case stop the update before any change: rename or delete one login of each pair in the admin panel.
 - The file storage runs on a separate docker network `<DOCKER_NET_NAME>_storage`. If the subnet of the main network is set in `docker-compose.override.yml`, set the subnet of this network there too.
@@ -55,6 +55,7 @@ All notable changes to this project are documented in this file.
 - The backend log was flooded with tracebacks about the license service and GeoIP warnings.
 - Emails called the product Wiren Board Cloud instead of the name set in the admin panel.
 - The onboarding steps were not translated when the language changed.
+- `make update` removed all stopped containers on the server, those of other projects included.
 
 ### Changed
 

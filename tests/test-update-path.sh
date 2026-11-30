@@ -15,6 +15,7 @@ check() {
 FAKE="$WORK/bin"
 mkdir -p "$FAKE"
 # ps -a: $FAKE_IMAGES, other ps: $FAKE_RUNNING (default $FAKE_IMAGES), volumes: $FAKE_VOLUMES; $FAKE_FAIL fails.
+# inspect of all containers answers $FAKE_CONTAINERS (name status restarts exit code).
 # psql answers $FAKE_PSQL, and $FAKE_PSQL_AFTER_PULL once the images are pulled.
 cat > "$FAKE/docker" <<'SH'
 #!/usr/bin/env bash
@@ -25,6 +26,7 @@ case "$*" in
         if [ -e "$CALLS.pulled" ]; then printf '%b' "${FAKE_PSQL_AFTER_PULL-${FAKE_PSQL:-}}"
         else printf '%b' "${FAKE_PSQL:-}"; fi ;;
     *"compose pull"*) : > "$CALLS.pulled" ;;
+    *"inspect -f {{.Name}}"*) printf '%b' "${FAKE_CONTAINERS:-/backend running 0 0\n}" ;;
     inspect*) echo "${FAKE_BACKEND_STATE:-running healthy 0}" ;;
     *"compose ps -a"*) printf '%s\n' ${FAKE_IMAGES:-} ;;
     *"compose ps"*) printf '%s\n' ${FAKE_RUNNING-${FAKE_IMAGES:-}} ;;
@@ -185,7 +187,7 @@ in_order() { # patterns in the order the calls must come
         prev="$n"
     done
 }
-update() { PATH="$FAKE:$PATH" UPDATE_FILES_PULLED=1 make update MAKE="$FAKE/fake-make" 2>&1; }
+update() { PATH="$FAKE:$PATH" UPDATE_FILES_PULLED=1 SERVICES_SETTLE=0 make update MAKE="$FAKE/fake-make" 2>&1; }
 first_pass() { PATH="$FAKE:$PATH" make update MAKE="$FAKE/fake-make" 2>&1; }
 
 setup 2.1.0
@@ -217,6 +219,7 @@ check "checks the logins again right before the stop" \
 check "shows the Grafana cleanup plan before applying it" \
     "$(in_order 'manage.py delete_duplicate_grafana_orgs$' 'delete_duplicate_grafana_orgs --apply'; echo $?)"
 check "prunes images" "$(in_order 'compose down' 'image prune -f' 'compose up -d --build'; echo $?)"
+check "leaves the stopped containers of other projects alone" "$(grep -q 'container prune' "$CALLS" && echo 1 || echo 0)"
 check "refuses 1.x before anything else" "$(in_order 'make check-not-1x' 'compose ps'; echo $?)"
 check "removes Grafana duplicates with the new backend image alone, its database and Grafana up" \
     "$(in_order 'compose up -d --wait postgres clients-grafana' \
@@ -301,6 +304,19 @@ check "a backend still migrating when the wait ends fails the update with no ver
     "$([ $rc -ne 0 ] && [ ! -e .last-run-version ] && echo 0 || echo 1)"
 check "and tells not to run make update while it migrates" \
     "$(printf '%s' "$out" | grep -q "do not run 'make update' until it ends"; echo $?)"
+
+setup 2.1.0
+out="$(FAKE_IMAGES="$(img 2.0.1)" FAKE_CONTAINERS='/backend running 0 0\n/frontend restarting 3 1\n/worker running 2 0\n/branding-init exited 0 0\n' update)"; rc=$?
+check "a service crashing next to a healthy backend fails the update" "$([ $rc -ne 0 ] && echo 0 || echo 1)"
+check "and names the crashing ones, not the finished one-shot" \
+    "$(printf '%s' "$out" | grep -q 'these containers crash: frontend worker\.' && ! printf '%s' "$out" | grep -q 'branding-init'; echo $?)"
+check "with no success line" "$(printf '%s' "$out" | grep -q 'The cloud runs' && echo 1 || echo 0)"
+setup 2.1.0
+out="$(FAKE_IMAGES="$(img 2.0.1)" FAKE_CONTAINERS='/backend running 0 0\n/timescale-init exited 0 1\n' update)"; rc=$?
+check "a one-shot that failed fails the update" "$([ $rc -ne 0 ] && printf '%s' "$out" | grep -q 'crash: timescale-init'; echo $?)"
+setup 2.1.0
+out="$(FAKE_IMAGES="$(img 2.0.1)" FAKE_CONTAINERS='/backend running 0 0\n/timescale-init exited 0 0\n' update)"; rc=$?
+check "finished one-shots and running services pass" "$rc"
 
 setup 2.1.0
 out="$(FAKE_IMAGES="$(img 2.0.1)" FAKE_FAIL='prune' update)"; rc=$?

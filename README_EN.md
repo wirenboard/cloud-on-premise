@@ -573,8 +573,7 @@ changed. Then it completes `.env` (`make generate-env`), checks the certificates
 the main database into `backups/pg-update-<running version>-<time>.sql.gz` (the last three of each version are kept;
 the dumps of `make backup` are left alone). Only after that the cloud stops: `make update` removes the containers of the previous
 version, including services the new one no longer has, removes duplicate Grafana organisations and starts the
-new version. Along the way it prunes unused images and **all stopped containers on the host** — keep this in
-mind if the server is shared with other projects. Running `make update` again on the same version rebuilds the
+new version. Along the way it removes untagged images left by earlier builds. Running `make update` again on the same version rebuilds the
 cloud without the one-off checks.
 
 While the server has containers of the previous version, `make run` and `make restart` on the new files

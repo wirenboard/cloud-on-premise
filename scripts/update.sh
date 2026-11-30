@@ -34,6 +34,7 @@ ONE_TIME_BELOW="2.1.0"
 LOGIN_CHECK="upgrade/2.1.0/logins-differ-only-by-case.sql"
 KEEP_DUMPS=3
 BACKEND_WAIT="${BACKEND_WAIT:-1800}"
+SERVICES_SETTLE="${SERVICES_SETTLE:-30}"
 
 compose() { VERSION="$VERSION" docker compose "$@"; }
 export VERSION
@@ -149,7 +150,6 @@ failed() {
 
 compose down --remove-orphans || failed "the old containers did not stop"
 docker image prune -f || true
-docker container prune -f || true
 
 if [ "$one_time" = 1 ]; then
     # organizations.0037 unlinks Grafana organizations shared by two cloud organizations;
@@ -191,5 +191,14 @@ backend_up || case $? in
     *) failed "the backend of $VERSION restarted instead of starting (see 'docker compose logs backend')" ;;
 esac
 record_run "$VERSION"
+
+# The services that wait for a healthy backend start only now; a crash shows as a restart.
+say "------ Checking that the other services stay up ------" "$NC"
+sleep "$SERVICES_SETTLE"
+read -ra ids <<< "$(compose ps -aq | tr '\n' ' ')"
+broken="$(docker inspect -f '{{.Name}} {{.State.Status}} {{.RestartCount}} {{.State.ExitCode}}' "${ids[@]}" |
+    awk '$2 == "restarting" || $2 == "dead" || $3 > 0 || ($2 == "exited" && $4 != 0) { sub("^/", "", $1); print $1 }')" ||
+    failed "could not read the state of the containers"
+[ -z "$broken" ] || failed "the backend is up, but these containers crash: ${broken//$'\n'/ }"
 "$MAKE" check-metrics-schema
 say "The cloud runs $VERSION." "$GREEN"
