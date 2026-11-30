@@ -35,6 +35,7 @@ All notable changes to this project are documented in this file.
 - Accepting an invitation no longer signs in to an existing account without the password and 2FA.
 - A user removed from an organisation or deactivated loses the controller web interface and SSH opened through a tunnel at once.
 - A serial number no longer tells whether someone else's controller exists in the cloud. Diagnostic archives are no longer in a public bucket. CSV export escapes formulas.
+- Admin session and CSRF cookies are sent only over HTTPS.
 
 ### Fixed
 
@@ -44,6 +45,9 @@ All notable changes to this project are documented in this file.
 - A member of an organisation with required 2FA and no 2FA enabled could not leave the organisation.
 - A double click sent several invitations.
 - Telegraf lost a batch of metrics because of an extra tag or a NUL character.
+- Metrics of a controller with an agent older than 1.8.1 disappeared for about three hours after the MQTT broker on it restarted.
+- The admin panel could not save an organisation with about 480 or more controllers.
+- Controller services stayed after the controller was deleted from the cloud, and the organisation that added it next saw someone else's services. The leftover services are removed during the update.
 - Search in the controller list broke on special characters.
 - The web console did not download or upload files with Cyrillic names.
 - The backend log was flooded with tracebacks about the license service and GeoIP warnings.
