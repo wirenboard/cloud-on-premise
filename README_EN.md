@@ -561,14 +561,16 @@ make update
 ```
 
 `make update` downloads the files of the new release itself (`git pull`) and goes on with them. If the clone
-is on a release tag (`git checkout vX.Y.Z`), there is no `git pull` and the cloud is updated to that tag.
+is on a release tag (`git checkout vX.Y.Z`), there is no `git pull` and the cloud is updated to that tag. A directory
+without git (release files laid out by hand, e.g. with no access to GitHub) is updated to the files in it.
 
 > From 2.0.1 to 2.1.0, once: `git pull && make update` — the `make update` of 2.0.1 does not download files.
 
 While the cloud keeps running, `make update` checks that updating from this version is supported and runs the
 release's one-off checks (for 2.1.0, logins that differ only by letter case); if a check fails, nothing is
 changed. Then it completes `.env` (`make generate-env`), checks the certificates, pulls the images and dumps
-the main database into `backups/pg-<time>.sql.gz` (the last three are kept). Only after that the cloud stops: `make update` removes the containers of the previous
+the main database into `backups/pg-update-<running version>-<time>.sql.gz` (the last three of each version are kept;
+the dumps of `make backup` are left alone). Only after that the cloud stops: `make update` removes the containers of the previous
 version, including services the new one no longer has, removes duplicate Grafana organisations and starts the
 new version. Along the way it prunes unused images and **all stopped containers on the host** — keep this in
 mind if the server is shared with other projects. Running `make update` again on the same version rebuilds the

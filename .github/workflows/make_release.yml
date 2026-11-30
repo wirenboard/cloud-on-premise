@@ -149,6 +149,7 @@ jobs:
             traefik/**
             jwt/**
             scripts/**
+            upgrade/**
             timescale/**
             telegraf/**
             grafana/**

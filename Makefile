@@ -107,7 +107,7 @@ help:
 	@printf "  generate-env             Generate all secrets and variables (non-destructive)\n"
 	@printf "  run                      Full project launch: generate-env, check-certs, start containers\n"
 	@printf "  run-no-cert-check        Launch without checking TLS certificates (not recommended)\n"
-	@printf "  stop                     Stop containers\n"
+	@printf "  stop                     Stop containers without removing them\n"
 	@printf "  restart                  Restart containers (with cert check)\n"
 	@printf "  update                   Update the running cloud to the latest release: git pull, checks, images, backup\n"
 	@printf "  upgrade                  1.x -> 2.x upgrade: checks, then backup, stop, migrate, start\n"
@@ -169,8 +169,7 @@ check-not-1x:
 RUN_RECORD := $(shell bash scripts/env.sh record)
 
 define record_run
-	printf '%s\n' "$(VERSION)" > $(RUN_RECORD) || \
-		printf "$(YELLOW)WARNING: could not write $(RUN_RECORD): the next start without containers will be refused.$(NC)\n"
+	bash scripts/env.sh record-run "$(VERSION)"
 endef
 
 # After `git pull` the files are newer than the running stack; starting them here
@@ -182,21 +181,27 @@ check-running-version:
 		printf "$(RED)ERROR: the running stack is %s, the files are %s.$(NC)\n" "$$running" "$(VERSION)"; \
 		if [ -z "$$(VERSION=$(VERSION) docker compose ps -q --status running 2>/dev/null)" ]; then \
 			printf "$(YELLOW)The stack is stopped: start it with its own files, return to these and update:$(NC)\n"; \
-			printf "$(YELLOW)  git checkout v%s && make run && git checkout - && make update$(NC)\n" "$$running"; \
+			printf "$(YELLOW)  git checkout v%s && make run && git checkout - && make update$(NC)\n" "$${running%%-*}"; \
 		else \
 			printf "$(YELLOW)Run 'make update': it checks the release conditions, backs up the database and switches.$(NC)\n"; \
 		fi; \
 		exit 1; \
 	fi; \
 	[ -z "$$running" ] || exit 0; \
-	project="$$(VERSION=$(VERSION) docker compose config --no-interpolate 2>/dev/null | sed -n 's/^name: //p' | head -1)"; \
-	{ [ -n "$$project" ] && docker volume inspect "$${project}_postgresData" >/dev/null 2>&1; } || exit 0; \
+	volume="$$(VERSION=$(VERSION) docker compose config --no-interpolate 2>/dev/null | \
+		awk '/^volumes:/ { v = 1; next } v && /^[^ ]/ { v = 0 } v && /^  postgresData:/ { p = 1; next } \
+			p && /^    name:/ { print $$2; exit } p && /^  [^ ]/ { p = 0 }')"; \
+	{ [ -n "$$volume" ] && docker volume inspect "$$volume" >/dev/null 2>&1; } || exit 0; \
 	last="$$(tr -d '[:space:]' 2>/dev/null < $(RUN_RECORD))"; \
 	if [ "$$last" != "$(VERSION)" ]; then \
 		printf "$(RED)ERROR: the database of %s is here with no containers, the files are %s.$(NC)\n" "$${last:-an unrecorded version}" "$(VERSION)"; \
 		printf "$(YELLOW)Starting %s on it would migrate the database with no backup to roll back to.$(NC)\n" "$(VERSION)"; \
 		printf "$(YELLOW)Start the version that ran last with its own files, return to these and update:$(NC)\n"; \
-		printf "$(YELLOW)  git checkout v%s && make run && git checkout - && make update$(NC)\n" "$${last:-<previous>}"; \
+		if [ -n "$$last" ]; then \
+			printf "$(YELLOW)  git checkout v%s && make run && git checkout - && make update$(NC)\n" "$${last%%-*}"; \
+		else \
+			printf "$(YELLOW)  git checkout v<that version> && make run && git checkout - && make update$(NC)\n"; \
+		fi; \
 		exit 1; \
 	fi
 

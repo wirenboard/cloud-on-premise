@@ -15,15 +15,20 @@ check() {
 FAKE="$WORK/bin"
 mkdir -p "$FAKE"
 # ps -a: $FAKE_IMAGES, other ps: $FAKE_RUNNING (default $FAKE_IMAGES), volumes: $FAKE_VOLUMES; $FAKE_FAIL fails.
+# psql answers $FAKE_PSQL, and $FAKE_PSQL_AFTER_PULL once the images are pulled.
 cat > "$FAKE/docker" <<'SH'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >> "$CALLS"
 if [ -n "${FAKE_FAIL:-}" ]; then case "$*" in *"$FAKE_FAIL"*) exit 1 ;; esac; fi
 case "$*" in
-    *"exec -T postgres psql"*) cat > /dev/null; printf '%b' "${FAKE_PSQL:-}" ;;
+    *"exec -T postgres psql"*) cat > /dev/null
+        if [ -e "$CALLS.pulled" ]; then printf '%b' "${FAKE_PSQL_AFTER_PULL-${FAKE_PSQL:-}}"
+        else printf '%b' "${FAKE_PSQL:-}"; fi ;;
+    *"compose pull"*) : > "$CALLS.pulled" ;;
     *"compose ps -a"*) printf '%s\n' ${FAKE_IMAGES:-} ;;
     *"compose ps"*) printf '%s\n' ${FAKE_RUNNING-${FAKE_IMAGES:-}} ;;
-    *"compose config"*) printf 'name: onprem\nservices: {}\n' ;;
+    *"compose config"*) printf 'name: onprem\nservices: {}\nvolumes:\n  postgresData:\n    name: %s\n  timescaleData:\n    name: onprem_timescaleData\n' \
+        "${FAKE_PG_VOLUME:-onprem_postgresData}" ;;
     "volume inspect "*) case " ${FAKE_VOLUMES:-} " in *" ${3:-} "*) ;; *) exit 1 ;; esac ;;
 esac
 exit 0
@@ -39,6 +44,7 @@ cat > "$FAKE/git" <<'SH'
 #!/usr/bin/env bash
 printf 'git %s\n' "$*" >> "$CALLS"
 case "$1" in
+    rev-parse) [ -z "${FAKE_NO_GIT:-}" ] ;;
     symbolic-ref) [ -z "${FAKE_DETACHED:-}" ] ;;
     pull) [ -z "${FAKE_GIT_FAIL:-}" ] ;;
     describe) echo v2.1.0 ;;
@@ -55,7 +61,7 @@ setup() { # VERSION of the files
     printf '%s\n' "$1" > "$WORK/case/VERSION"
     printf 'ABSOLUTE_SERVER=cloud.example.com\nEMAIL_ENABLED=False\n' > "$WORK/case/.env"
     cp "$WORK/case/.env" "$WORK/env.before"
-    : > "$CALLS"
+    : > "$CALLS"; rm -f "$CALLS.pulled"
     cd "$WORK/case" || exit 1
 }
 
@@ -83,6 +89,10 @@ PATH="$FAKE:$PATH" FAKE_IMAGES="$(img 2.1.0) ghcr.io/wirenboard/on-premise/wbc-t
     make check-running-version >/dev/null 2>&1
 check "the one-shot wbc-timescale-guard, tagged after Timescale, is not a version" $?
 setup 2.1.0
+PATH="$FAKE:$PATH" FAKE_IMAGES="$(img 2.1.0) ghcr.io/wirenboard/on-premise/wbc-timescale-guard:17.11-ts2.30.2" \
+    make check-running-version >/dev/null 2>&1
+check "nor is a guard tag that starts with a digit" $?
+setup 2.1.0
 PATH="$FAKE:$PATH" FAKE_IMAGES="$(img 2.1.0)" FAKE_RUNNING="" make check-running-version >/dev/null 2>&1
 check "passes a stopped stack of the files' version" $?
 setup 2.1.0
@@ -94,6 +104,11 @@ check "refuses a database with no containers and no record of the version that r
     "$([ $rc -ne 0 ] && echo 0 || echo 1)"
 check "tells to start the previous version with its files, then make update" \
     "$(printf '%s' "$out" | tr '\n' ' ' | grep -q 'git checkout.*make run.*make update'; echo $?)"
+check "with no made-up version in the command" "$(printf '%s' "$out" | grep -q '<previous>' && echo 1 || echo 0)"
+setup 2.1.0
+out="$(PATH="$FAKE:$PATH" FAKE_IMAGES="" FAKE_PG_VOLUME=customer_pgdata FAKE_VOLUMES="customer_pgdata" \
+    make check-running-version 2>&1)"; rc=$?
+check "finds the database volume renamed in an override" "$([ $rc -ne 0 ] && echo 0 || echo 1)"
 setup 2.1.0
 printf '2.0.1\n' > .last-run-version
 out="$(PATH="$FAKE:$PATH" FAKE_IMAGES="" FAKE_VOLUMES="onprem_postgresData" make check-running-version 2>&1)"; rc=$?
@@ -109,6 +124,10 @@ out="$(PATH="$FAKE:$PATH" FAKE_IMAGES="$(img 2.0.1)" FAKE_RUNNING="" make check-
 check "refuses a stopped stack of another version" "$([ $rc -ne 0 ] && echo 0 || echo 1)"
 check "tells to start the stopped stack with its own files before make update" \
     "$(printf '%s' "$out" | grep -qF 'git checkout v2.0.1 && make run && git checkout - && make update'; echo $?)"
+setup 2.1.0
+out="$(PATH="$FAKE:$PATH" FAKE_IMAGES="$(img 2.0.1-testing)" FAKE_RUNNING="" make check-running-version 2>&1)"
+check "names the release tag, not a -testing one" \
+    "$(printf '%s' "$out" | grep -qF 'git checkout v2.0.1 &&'; echo $?)"
 setup 2.1.0
 PATH="$FAKE:$PATH" FAKE_IMAGES="redis:7.4.12 grafana/grafana:12.4.14" make check-running-version >/dev/null 2>&1
 check "ignores images that are not wbc-*" $?
@@ -181,7 +200,15 @@ check "exits zero" $rc
 check "checks logins, then env, certs, pull, backup, stop, Grafana duplicates, start, metrics schema" \
     "$(in_order 'exec -T postgres psql' 'make generate-env' 'make check-certs' 'compose pull' 'make backup' \
         'compose down --remove-orphans' 'delete_duplicate_grafana_orgs --apply' \
-        'compose up -d --build --remove-orphans' 'make check-metrics-schema'; echo $?)"
+        'compose up -d --build --remove-orphans' 'compose up -d --wait --wait-timeout 900 backend' \
+        'make check-metrics-schema'; echo $?)"
+check "checks the logins again right before the stop" \
+    "$([ "$(grep -c 'exec -T postgres psql' "$CALLS")" -eq 2 ] &&
+       [ "$(grep -n 'exec -T postgres psql' "$CALLS" | tail -1 | cut -d: -f1)" -gt "$(at 'make backup')" ] &&
+       [ "$(grep -n 'exec -T postgres psql' "$CALLS" | tail -1 | cut -d: -f1)" -lt "$(at 'compose down')" ] && echo 0 || echo 1)"
+check "shows the Grafana cleanup plan before applying it" \
+    "$(in_order 'manage.py delete_duplicate_grafana_orgs$' 'delete_duplicate_grafana_orgs --apply'; echo $?)"
+check "prunes images" "$(in_order 'compose down' 'image prune -f' 'compose up -d --build'; echo $?)"
 check "refuses 1.x before anything else" "$(in_order 'make check-not-1x' 'compose ps'; echo $?)"
 check "removes Grafana duplicates with the new backend image alone, its database and Grafana up" \
     "$(in_order 'compose up -d --wait postgres clients-grafana' \
@@ -205,12 +232,35 @@ check "a failed pull fails the update" "$([ $rc -ne 0 ] && echo 0 || echo 1)"
 check "and leaves 2.0.1 running, with no dump taken" "$(grep -Eq 'compose (down|up)|make backup' "$CALLS" && echo 1 || echo 0)"
 
 setup 2.1.0
+out="$(FAKE_IMAGES="$(img 2.0.1)" FAKE_PSQL_AFTER_PULL='5 Admin\n6 admin\n' update)"; rc=$?
+check "refuses a pair of logins created while the images were pulling" "$([ $rc -ne 0 ] && echo 0 || echo 1)"
+check "and leaves 2.0.1 running" "$(grep -Eq 'compose (down|up)' "$CALLS" && echo 1 || echo 0)"
+
+setup 2.1.0
 mkdir backups
-for t in 20261101-000000 20261102-000000 20261103-000000 20261104-000000; do : > "backups/pg-$t.sql.gz"; done
+for t in 20261101-000000 20261102-000000; do : > "backups/pg-$t.sql.gz"; done
+for t in 20261103-000000 20261104-000000 20261105-000000; do : > "backups/pg-update-2.0.1-$t.sql.gz"; done
 : > backups/keep-me.txt
 out="$(FAKE_IMAGES="$(img 2.0.1)" FAKE_DUMP_TIME=20261126-130000 update)"; rc=$?
-check "keeps the last 3 dumps, the new one included, and nothing else is touched" \
-    "$([ "$(ls backups | tr '\n' ' ')" = "keep-me.txt pg-20261103-000000.sql.gz pg-20261104-000000.sql.gz pg-20261126-130000.sql.gz " ] && echo 0 || echo 1)"
+check "names its dump after the version it holds and keeps the last 3 of that version" \
+    "$([ "$(find backups -maxdepth 1 -type f -exec basename {} \; | sort | tr '\n' ' ')" = "keep-me.txt pg-20261101-000000.sql.gz pg-20261102-000000.sql.gz pg-update-2.0.1-20261104-000000.sql.gz pg-update-2.0.1-20261105-000000.sql.gz pg-update-2.0.1-20261126-130000.sql.gz " ] && echo 0 || echo 1)"
+check "and leaves the dumps of make backup alone" "$([ -e backups/pg-20261101-000000.sql.gz ] && echo 0 || echo 1)"
+printf '2.1.0\n' > VERSION
+for t in 20261127-100000 20261127-110000 20261127-120000 20261127-130000; do
+    FAKE_IMAGES="$(img 2.1.0-testing)" FAKE_DUMP_TIME=$t update >/dev/null
+done
+check "rebuilds of the new version keep the last dump of the old one" \
+    "$([ -e backups/pg-update-2.0.1-20261126-130000.sql.gz ] && [ "$(find backups -maxdepth 1 -name 'pg-update-2.1.0-testing-*' | wc -l | tr -d ' ')" -eq 3 ] && echo 0 || echo 1)"
+
+setup 2.1.0
+cat > "$WORK/no-dump-make" <<'SH'
+#!/usr/bin/env bash
+printf 'make %s\n' "$*" >> "$CALLS"
+SH
+chmod +x "$WORK/no-dump-make"
+out="$(PATH="$FAKE:$PATH" UPDATE_FILES_PULLED=1 FAKE_IMAGES="$(img 2.0.1)" make update MAKE="$WORK/no-dump-make" 2>&1)"; rc=$?
+check "a backup that wrote no dump stops the update" \
+    "$([ $rc -ne 0 ] && ! grep -Eq 'compose (down|up)' "$CALLS" && printf '%s' "$out" | grep -q 'dump was not written'; echo $?)"
 
 setup 2.1.0
 out="$(FAKE_IMAGES="$(img 2.0.1)" FAKE_FAIL='delete_duplicate_grafana_orgs' update)"; rc=$?
@@ -220,8 +270,15 @@ check "and tells how to run it later" "$(printf '%s' "$out" | grep -q 'delete_du
 setup 2.1.0
 out="$(FAKE_IMAGES="$(img 2.0.1)" FAKE_FAIL='up -d --build' update)"; rc=$?
 check "a failed start fails the update" "$([ $rc -ne 0 ] && echo 0 || echo 1)"
-check "and names the dump to roll back to" "$(printf '%s' "$out" | grep -q 'backups/pg-20261126-120000.sql.gz'; echo $?)"
+check "and names the dump to roll back to" "$(printf '%s' "$out" | grep -q 'backups/pg-update-2.0.1-20261126-120000.sql.gz'; echo $?)"
 check "records no version" "$([ -e .last-run-version ] && echo 1 || echo 0)"
+
+setup 2.1.0
+out="$(FAKE_IMAGES="$(img 2.0.1)" FAKE_FAIL='wait-timeout' update)"; rc=$?
+check "a backend that never gets healthy, e.g. a failed migration, fails the update" "$([ $rc -ne 0 ] && echo 0 || echo 1)"
+check "with no success line and no version recorded" \
+    "$(printf '%s' "$out" | grep -q 'The cloud runs' || [ -e .last-run-version ] && echo 1 || echo 0)"
+check "and tells to fix the cause and run make update again" "$(printf '%s' "$out" | grep -q "run 'make update' again"; echo $?)"
 
 setup 2.1.0
 out="$(FAKE_IMAGES="$(img 2.0.1)" FAKE_FAIL='prune' update)"; rc=$?
@@ -230,6 +287,19 @@ check "a failed prune does not stop the update halfway" "$(in_order 'compose dow
 setup 2.1.0
 out="$(FAKE_IMAGES="$(img 2.0.1) ghcr.io/wirenboard/on-premise/wbc-timescale-guard:pg17.11-ts2.30.2" update)"; rc=$?
 check "the guard image tagged after Timescale is not a version" "$rc"
+
+setup 2.1.0
+out="$(FAKE_IMAGES="$(img 2.0.1)" FAKE_FAIL='info' update)"; rc=$?
+check "Docker that does not answer is named so, not taken for a stopped cloud" \
+    "$([ $rc -ne 0 ] && printf '%s' "$out" | grep -q 'Docker does not answer' && ! printf '%s' "$out" | grep -q 'not running'; echo $?)"
+setup 2.1.0
+out="$(FAKE_IMAGES="$(img 2.0.1)" FAKE_FAIL='config -q' update)"; rc=$?
+check "a compose file that does not parse is named so" \
+    "$([ $rc -ne 0 ] && printf '%s' "$out" | grep -q 'cannot read docker-compose.yml'; echo $?)"
+setup 2.1.0
+out="$(FAKE_NO_GIT=1 first_pass)"; rc=$?
+check "files that are not a git clone: no git pull, updates to them" \
+    "$([ $rc -eq 0 ] && ! grep -q 'git pull' "$CALLS" && printf '%s' "$out" | grep -q 'not a git clone'; echo $?)"
 
 echo
 echo "make update refuses what it cannot switch"
@@ -253,6 +323,10 @@ check "2.0.0" "$([ $rc -ne 0 ] && echo 0 || echo 1)"
 check "sends it through 2.0.1 first" "$(printf '%s' "$out" | grep -q 'git checkout v2.0.1 && make update'; echo $?)"
 check "and changes nothing" "$(grep -Eq 'make (generate-env|backup)|compose (pull|down|up)' "$CALLS" && echo 1 || echo 0)"
 setup 2.1.0
+out="$(FAKE_IMAGES="$(img 2.2.0)" update)"; rc=$?
+check "a newer running version" "$([ $rc -ne 0 ] && printf '%s' "$out" | grep -q 'newer than these files'; echo $?)"
+check "and changes nothing" "$(grep -Eq 'make (generate-env|backup)|compose (pull|down|up)' "$CALLS" && echo 1 || echo 0)"
+setup 2.1.0
 out="$(FAKE_IMAGES="$(img 2.1.0) ghcr.io/wirenboard/on-premise/wbc-webssh:2.0.1" update)"; rc=$?
 check "a stack of mixed versions, named so" \
     "$([ $rc -ne 0 ] && printf '%s' "$out" | grep -q 'several versions: 2.0.1 2.1.0'; echo $?)"
@@ -269,6 +343,18 @@ for pair in "2.1.0 2.1.0" "2.1.0-testing 2.1.0" "2.1.0 2.1.0-testing"; do
     check "$running running, $files files: no login check, no Grafana cleanup" \
         "$(grep -Eq 'psql|delete_duplicate_grafana_orgs' "$CALLS" && echo 1 || echo 0)"
 done
+
+echo
+echo "make update of a later release"
+setup 2.1.1
+out="$(FAKE_IMAGES="$(img 2.1.0)" update)"; rc=$?
+check "2.1.0 -> 2.1.1: exits zero" "$rc"
+check "2.1.0 -> 2.1.1: no login check, no Grafana cleanup of 2.1.0" \
+    "$(grep -Eq 'psql|delete_duplicate_grafana_orgs' "$CALLS" && echo 1 || echo 0)"
+setup 2.1.1
+out="$(FAKE_IMAGES="$(img 2.0.1)" update)"; rc=$?
+check "2.0.1 -> 2.1.1: runs the one-time steps of 2.1.0" \
+    "$([ $rc -eq 0 ] && grep -q 'psql' "$CALLS" && grep -q 'delete_duplicate_grafana_orgs --apply' "$CALLS"; echo $?)"
 
 echo
 if [ "$failures" -eq 0 ]; then echo "all checks passed"; else echo "$failures check(s) failed"; exit 1; fi

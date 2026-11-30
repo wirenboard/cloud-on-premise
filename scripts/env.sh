@@ -28,6 +28,11 @@ env_false() { case "$(printf '%s' "${1:-}" | tr '[:upper:]' '[:lower:]')" in fal
 
 RUN_RECORD=".last-run-version"
 
+record_run() {
+    printf '%s\n' "$1" > "$RUN_RECORD" ||
+        printf '\033[0;33mWARNING: could not write %s: the next start without containers will be refused.\033[0m\n' "$RUN_RECORD"
+}
+
 # wbc-timescale-guard is tagged after the Timescale build, not the release: the tag must be X.Y.Z.
 stack_versions() {
     { VERSION="${VERSION:-}" docker compose ps "$@" --format '{{.Image}}' 2>/dev/null || true; } \
@@ -40,5 +45,6 @@ case "${1:-}" in
     getraw) env_value_raw "$2" "${3:-}" ;;
     marker) printf '%s\n' "$UPGRADE_MARKER" ;;
     record) printf '%s\n' "$RUN_RECORD" ;;
+    record-run) record_run "$2" ;;
     versions) shift; stack_versions "$@"; echo ;;
 esac
