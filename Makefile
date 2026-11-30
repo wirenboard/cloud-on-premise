@@ -110,7 +110,7 @@ help:
 	@printf "  stop                     Stop containers without removing them\n"
 	@printf "  restart                  Restart containers (with cert check)\n"
 	@printf "  update                   Update the running cloud to the latest release: git pull, checks, images, backup\n"
-	@printf "  upgrade                  1.x -> 2.x upgrade: checks, then backup, stop, migrate, start\n"
+	@printf "  upgrade                  1.x -> 2.0.1 upgrade, run from the v2.0.1 files (README, 1.x)\n"
 	@printf "  fix-users                Run migration_doctor (MODE=scan|auto|resolve|dump|apply)\n"
 	@printf "  backup                   Back up PostgreSQL (+ InfluxDB if present) into ./backups\n"
 	@printf "  reload-certs             Apply a renewed TLS certificate (restarts Traefik only)\n"
@@ -351,13 +351,18 @@ endif
 	[ $$bad -eq 0 ] || exit 1
 	@bad=0; \
 	for var in WS_RESUME_GRACE WS_RESUME_GRACE_PAGE_CLOSED WS_RESUME_BUFFER_SIZE WS_RESUME_MAX_DETACHED \
-	           WS_RESUME_BUSY_PING_TIMEOUT SSH_CHANNEL_TIMEOUT SFTP_TIMEOUT DELETE_TIMEOUT; do \
-		val="$$(bash scripts/env.sh get "$$var" $(ENV_FILE))"; \
+	           SSH_CHANNEL_TIMEOUT SFTP_TIMEOUT DELETE_TIMEOUT; do \
+		val="$$(bash scripts/env.sh getcompose "$$var" $(ENV_FILE))"; \
 		if [ -n "$$val" ] && ! printf '%s' "$$val" | grep -Eq '^[0-9]+$$'; then \
 			printf "$(RED)ERROR: %s must be a whole number, it is '%s' — the web console would not start.$(NC)\n" "$$var" "$$val"; \
 			bad=1; \
 		fi; \
 	done; \
+	val="$$(bash scripts/env.sh getcompose WS_RESUME_BUSY_PING_TIMEOUT $(ENV_FILE))"; \
+	if [ -n "$$val" ] && ! printf '%s' "$$val" | grep -Eq '^[0-9]+(\.[0-9]+)?$$'; then \
+		printf "$(RED)ERROR: WS_RESUME_BUSY_PING_TIMEOUT must be a number of seconds, it is '%s' — the web console would not start.$(NC)\n" "$$val"; \
+		bad=1; \
+	fi; \
 	[ $$bad -eq 0 ] || exit 1
 	@result=0; \
 	for var in $(REQUIRED_VARS); do \

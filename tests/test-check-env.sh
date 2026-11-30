@@ -84,10 +84,25 @@ timeout_refused() { # variable, value -> 0 when check-env complains about it
     printf '%s' "$(make check-env 2>&1 || true)" | grep -q "$1 must be a whole number"
 }
 for var in WS_RESUME_GRACE SFTP_TIMEOUT DELETE_TIMEOUT; do
-    check "$var=600 is accepted" "$(! timeout_refused "$var" 600; echo $?)"
-    for v in 10m 1.5 -1; do
-        check "$var='$v' is refused" "$(timeout_refused "$var" "$v"; echo $?)"
+    for v in 600 '"600"' "'600'" '600 # ten minutes'; do
+        check "$var=$v is accepted, read as compose reads it" "$(! timeout_refused "$var" "$v"; echo $?)"
     done
+    for v in 10m 1.5 -1 '"1 2"' "'abc'"; do
+        check "$var=$v is refused" "$(timeout_refused "$var" "$v"; echo $?)"
+    done
+    check "$var from the shell environment wins over .env, as in compose" \
+        "$(export "$var=abc"; timeout_refused "$var" 60; echo $?)"
+done
+ping_refused() { # value -> 0 when check-env complains about WS_RESUME_BUSY_PING_TIMEOUT
+    setup
+    printf 'ABSOLUTE_SERVER=cloud.example.com\nEMAIL_ENABLED=True\nWS_RESUME_BUSY_PING_TIMEOUT=%s\n' "$1" > .env
+    printf '%s' "$(make check-env 2>&1 || true)" | grep -q "WS_RESUME_BUSY_PING_TIMEOUT must be"
+}
+for v in 3 1.5; do
+    check "WS_RESUME_BUSY_PING_TIMEOUT=$v, a float in webssh, is accepted" "$(! ping_refused "$v"; echo $?)"
+done
+for v in 3s abc; do
+    check "WS_RESUME_BUSY_PING_TIMEOUT=$v is refused" "$(ping_refused "$v"; echo $?)"
 done
 
 echo

@@ -22,6 +22,19 @@ env_value_raw() {
     grep -E "^[[:space:]]*$1=" "${2:-$ENV_FILE_DEFAULT}" 2>/dev/null | tail -1 | cut -d= -f2- || true
 }
 
+# As docker compose resolves it: the shell environment first, then .env with one pair of
+# quotes or an inline comment taken away.
+env_value_compose() {
+    if printenv "$1" 2>/dev/null; then return; fi
+    local v; v="$(env_value_raw "$1" "${2:-}" | sed -E 's/^[[:space:]]+//')"
+    case "$v" in
+        \"*) v="${v#\"}"; v="${v%%\"*}" ;;
+        \'*) v="${v#\'}"; v="${v%%\'*}" ;;
+        *) v="$(printf '%s' "$v" | sed -E 's/[[:space:]]+#.*$//; s/[[:space:]]+$//')" ;;
+    esac
+    printf '%s' "$v"
+}
+
 # The booleans django-environ recognises, so .env means the same thing everywhere.
 env_true()  { case "$(printf '%s' "${1:-}" | tr '[:upper:]' '[:lower:]')" in true|on|ok|y|yes|1) return 0 ;; esac; return 1; }
 env_false() { case "$(printf '%s' "${1:-}" | tr '[:upper:]' '[:lower:]')" in false|off|no|0) return 0 ;; esac; return 1; }
@@ -43,6 +56,7 @@ stack_versions() {
 case "${1:-}" in
     get)    env_value "$2" "${3:-}" ;;
     getraw) env_value_raw "$2" "${3:-}" ;;
+    getcompose) env_value_compose "$2" "${3:-}" ;;
     marker) printf '%s\n' "$UPGRADE_MARKER" ;;
     record) printf '%s\n' "$RUN_RECORD" ;;
     record-run) record_run "$2" ;;
