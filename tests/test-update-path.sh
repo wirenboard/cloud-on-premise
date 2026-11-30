@@ -14,6 +14,7 @@ check() {
 
 FAKE="$WORK/bin"
 mkdir -p "$FAKE"
+# config mounts the database from $FAKE_PG_BIND when set (folded at a space, as compose does), else from volume $FAKE_PG_VOLUME.
 # ps -a: $FAKE_IMAGES, other ps: $FAKE_RUNNING (default $FAKE_IMAGES), volumes: $FAKE_VOLUMES; $FAKE_FAIL fails.
 # inspect of all containers answers $FAKE_CONTAINERS (name status restarts exit code).
 # psql answers $FAKE_PSQL, and $FAKE_PSQL_AFTER_PULL once the images are pulled.
@@ -30,8 +31,8 @@ case "$*" in
     inspect*) echo "${FAKE_BACKEND_STATE:-running healthy 0}" ;;
     *"compose ps -a"*) printf '%s\n' ${FAKE_IMAGES:-} ;;
     *"compose ps"*) printf '%s\n' ${FAKE_RUNNING-${FAKE_IMAGES:-}} ;;
-    *"compose config"*) printf 'name: onprem\nservices: {}\nvolumes:\n  postgresData:\n    name: %s\n  timescaleData:\n    name: onprem_timescaleData\n' \
-        "${FAKE_PG_VOLUME:-onprem_postgresData}" ;;
+    *"compose config"*) printf 'name: onprem\nservices:\n  postgres:\n    image: postgres:17-alpine\n    volumes:\n      - source: %s\n        target: /var/lib/postgresql/data\n        type: %s\n  timescale:\n    volumes:\n      - source: timescaleData\n        target: /var/lib/postgresql/data\n        type: volume\nvolumes:\n  postgresData:\n    name: %s\n  timescaleData:\n    name: onprem_timescaleData\n' \
+        "$(src="${FAKE_PG_BIND:-postgresData}"; printf '%s' "${src/ /$'\n'          }")" "$([ -n "${FAKE_PG_BIND:-}" ] && echo bind || echo volume)" "${FAKE_PG_VOLUME:-onprem_postgresData}" ;;
     "volume inspect "*) case " ${FAKE_VOLUMES:-} " in *" ${3:-} "*) ;; *) exit 1 ;; esac ;;
 esac
 exit 0
@@ -119,6 +120,20 @@ setup 2.1.0
 out="$(PATH="$FAKE:$PATH" FAKE_IMAGES="" FAKE_PG_VOLUME=customer_pgdata FAKE_VOLUMES="customer_pgdata" \
     make check-running-version 2>&1)"; rc=$?
 check "finds the database volume renamed in an override" "$([ $rc -ne 0 ] && echo 0 || echo 1)"
+setup 2.1.0
+mkdir -p "$WORK/my pg" "$WORK/pg-locked" "$WORK/pg-empty" && touch "$WORK/my pg/PG_VERSION"
+out="$(PATH="$FAKE:$PATH" FAKE_IMAGES="" FAKE_PG_BIND="$WORK/my pg" make check-running-version 2>&1)"; rc=$?
+check "finds a database in a host directory mounted by an override, its path folded by compose" \
+    "$([ $rc -ne 0 ] && printf '%s' "$out" | grep -qF "($WORK/my pg)" && echo 0 || echo 1)"
+chmod 000 "$WORK/pg-locked"
+PATH="$FAKE:$PATH" FAKE_IMAGES="" FAKE_PG_BIND="$WORK/pg-locked" make check-running-version >/dev/null 2>&1; rc=$?
+chmod 755 "$WORK/pg-locked"
+check "and in one only postgres can read" "$([ $rc -ne 0 ] && echo 0 || echo 1)"
+PATH="$FAKE:$PATH" FAKE_IMAGES="" FAKE_PG_BIND="$WORK/pg-empty" make check-running-version >/dev/null 2>&1
+check "passes an empty host directory, a fresh installation" $?
+PATH="$FAKE:$PATH" FAKE_IMAGES="" FAKE_PG_BIND="$WORK/pg-none" FAKE_VOLUMES="onprem_postgresData" \
+    make check-running-version >/dev/null 2>&1
+check "and a missing one, whatever volumes are left" $?
 setup 2.1.0
 printf '2.0.1\n' > .last-run-version
 out="$(PATH="$FAKE:$PATH" FAKE_IMAGES="" FAKE_VOLUMES="onprem_postgresData" make check-running-version 2>&1)"; rc=$?

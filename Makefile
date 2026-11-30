@@ -189,13 +189,11 @@ check-running-version:
 		exit 1; \
 	fi; \
 	[ -z "$$running" ] || exit 0; \
-	volume="$$(VERSION=$(VERSION) docker compose config --no-interpolate 2>/dev/null | \
-		awk '/^volumes:/ { v = 1; next } v && /^[^ ]/ { v = 0 } v && /^  postgresData:/ { p = 1; next } \
-			p && /^    name:/ { print $$2; exit } p && /^  [^ ]/ { p = 0 }')"; \
-	{ [ -n "$$volume" ] && docker volume inspect "$$volume" >/dev/null 2>&1; } || exit 0; \
+	data="$$(VERSION=$(VERSION) bash scripts/env.sh pg-data)"; \
+	[ -n "$$data" ] || exit 0; \
 	last="$$(tr -d '[:space:]' 2>/dev/null < $(RUN_RECORD))"; \
 	if [ "$$last" != "$(VERSION)" ]; then \
-		printf "$(RED)ERROR: the database of %s is here with no containers, the files are %s.$(NC)\n" "$${last:-an unrecorded version}" "$(VERSION)"; \
+		printf "$(RED)ERROR: the database of %s is here (%s) with no containers, the files are %s.$(NC)\n" "$${last:-an unrecorded version}" "$$data" "$(VERSION)"; \
 		printf "$(YELLOW)Starting %s on it would migrate the database with no backup to roll back to.$(NC)\n" "$(VERSION)"; \
 		printf "$(YELLOW)Start the version that ran last with its own files, return to these and update:$(NC)\n"; \
 		if [ -n "$$last" ]; then \
