@@ -35,7 +35,7 @@ network.
 | timescale (TimescaleDB) | — | no | Controller metrics storage, docker network only; no host port published |
 | telegraf | — | no | Controller metrics ingest; reachable through Traefik: `https://metrics-ingest.your-domain.com` (mTLS) |
 | clients-grafana (Grafana) | — | no | User metrics dashboards; reachable through Traefik: `https://metrics.your-domain.com` |
-| seaweedfs | — | no | Object storage, only on a separate network `<DOCKER_NET_NAME>_storage` that only the backend, workers and scheduler join |
+| seaweedfs | — | no | Object storage, only on a separate network `<DOCKER_NET_NAME>_storage` with no way out, joined only by the backend image containers (backend, agent_backend, tunnel-webhooks-backend, workers, scheduler) |
 | branding-init | — | no | One-off run: hands the `branding/` directory to the backend user |
 | backend / agent_backend / tunnel-webhooks-backend | — | no | API (`:8000`), reachable by Traefik, tunnel_auth, frontend and tunnel (webhook) |
 | webssh | — | no | SSH-in-browser (`:8888`), proxied through tunnel_auth — the internal tunnel-connection authorization service |
@@ -152,7 +152,7 @@ when `EMAIL_ENABLED=True` is set explicitly (the variable is mandatory since 2.0
 | Controller tunnels | **WB controller** | tunnel (FRP) | 7107 | **inbound** (the controller dials in to the cloud) |
 | Tunnel dashboard | Admin's browser | tunnel | 7501 | inbound (opt., see §7) |
 | DB / cache / metrics | backend, worker, telegraf, grafana | postgres / redis / timescale | — | internal network |
-| Storage | backend, workers, scheduler | seaweedfs | — | separate internal network |
+| Storage | backend image containers | seaweedfs | — | separate network with no way out |
 | **Metrics to WB** | backend | `on-premise-metrics.wirenboard.cloud` | 443 | **outbound (egress)** — free (FREE) edition only |
 | Email | backend | SMTP (`EMAIL_HOST`) | `EMAIL_PORT` (587 in the example) | outbound — only when `EMAIL_ENABLED=True` |
 

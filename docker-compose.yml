@@ -614,6 +614,7 @@ networks:
     name: ${DOCKER_NET_NAME:-wb_net}
   storage:
     name: ${DOCKER_NET_NAME:-wb_net}_storage
+    internal: true
 
 volumes:
   timescaleData: {}

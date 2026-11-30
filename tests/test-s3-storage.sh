@@ -53,10 +53,16 @@ check "the minioData volume is kept" docker volume inspect "${PROJECT}_minioData
 echo
 echo "storage"
 check "seaweedfs becomes healthy" compose up -d --wait seaweedfs
+compose up -d --wait redis >/dev/null 2>&1
 
+# The storage network has no way out, so pip reaches PyPI through the main one.
 probe() {
-    docker run --rm -i --network "${PROJECT}_net_storage" python:3.12-alpine sh -c \
-        'pip install -q --root-user-action=ignore --disable-pip-version-check boto3 >/dev/null 2>&1 && python - "$@"' -- "$@"
+    local cid
+    cid="$(docker create -i --network "${PROJECT}_net" python:3.12-alpine sh -c \
+        'pip install -q --root-user-action=ignore --disable-pip-version-check boto3 >/dev/null 2>&1 && python - "$@"' -- "$@")"
+    docker network connect "${PROJECT}_net_storage" "$cid"
+    docker start -ai "$cid"
+    docker rm -f "$cid" >/dev/null
 }
 
 PROBE='
@@ -111,7 +117,6 @@ check "the built-in default credentials are refused" is "$(field default-creds)"
 is "$(field upload)" ok || printf '%s\n' "$out" | tail -5
 
 # The master HTTP and the gRPC ports take bucket and volume commands without a key.
-compose up -d --wait redis >/dev/null 2>&1
 reach="$(docker run --rm --network "${PROJECT}_net" python:3.12-alpine python -c '
 import socket
 for port in (9333, 8333, 8888, 18888, 19333):
@@ -122,6 +127,8 @@ for port in (9333, 8333, 8888, 18888, 19333):
 ' 2>&1)"
 check "a container on the main network reaches no storage port" is "$(printf '%s\n' "$reach" | grep -c ' open$')" 0
 check "and the probe itself ran" is "$(printf '%s\n' "$reach" | grep -c ' closed$')" 5
+outbound="$(compose run --rm -T --no-deps --entrypoint curl seaweedfs -s -o /dev/null -m 5 -w '%{http_code}' https://pypi.org 2>/dev/null)"
+check "seaweedfs has no way out of its network" is "${outbound:-000}" 000
 
 weed_shell() {
     echo "$1" | compose run --rm -T --no-deps --entrypoint weed seaweedfs \
@@ -134,7 +141,7 @@ check "the volume server does not serve a chunk without a token" \
 
 # Signing keys are generated per start; down + up, as `make update` does, drops the
 # image's anonymous /data volume, so the archive survives only on the named one.
-compose down >/dev/null 2>&1 && compose up -d --wait seaweedfs >/dev/null 2>&1
+compose down >/dev/null 2>&1 && compose up -d --wait seaweedfs redis >/dev/null 2>&1
 out="$(probe read <<<"$PROBE" 2>&1)"
 check "the archive survives down and up" is "$(field after-recreate)" ok
 

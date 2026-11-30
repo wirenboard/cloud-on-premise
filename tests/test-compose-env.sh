@@ -147,20 +147,24 @@ check "every backend container gets MINIO_ROOT_* as its S3 keys and talks to sea
 check "seaweedfs takes the same keys" \
     "$(holds "env('seaweedfs')['AWS_ACCESS_KEY_ID'] == 'legacy_user' and env('seaweedfs')['AWS_SECRET_ACCESS_KEY'] == 'legacy_password_123'")"
 check "seaweedfs is on the storage network alone" "$(holds "sorted(s['seaweedfs']['networks']) == ['storage']")"
+check "the storage network is a network of its own, with no way out" \
+    "$(python3 -I -c 'import json, sys; n = json.load(open(sys.argv[1]))["networks"]; sys.exit(0 if n["storage"]["name"] != n["default"]["name"] and n["storage"].get("internal") else 1)' "$WORK/config.json"; echo $?)"
 check "the storage network is joined only by the backend containers" \
     "$(holds "sorted(n for n, v in s.items() if 'storage' in (v.get('networks') or {}) and n != 'seaweedfs') == sorted($BACKENDS)")"
 check "the backend containers stay on the main network too" \
     "$(holds "all('default' in s[b]['networks'] for b in $BACKENDS)")"
 check "seaweedfs signs filer and volume access with keys made at start" \
     "$(holds "all(k in ' '.join(s['seaweedfs']['entrypoint']) for k in ('WEED_JWT_FILER_SIGNING_KEY', 'WEED_JWT_FILER_SIGNING_READ_KEY', 'WEED_JWT_SIGNING_KEY', 'WEED_JWT_SIGNING_READ_KEY'))")"
-check "the backend waits for a healthy seaweedfs" \
-    "$(holds "s['backend']['depends_on']['seaweedfs']['condition'] == 'service_healthy' and 'healthcheck' in s['seaweedfs']")"
+check "the backend waits for a healthy seaweedfs, given time to start" \
+    "$(holds "s['backend']['depends_on']['seaweedfs']['condition'] == 'service_healthy' and s['seaweedfs']['healthcheck'].get('start_period')")"
 check "the archives live on the named volume" \
     "$(holds "any(m.get('source') == 'seaweedfsData' and m.get('target') == '/data' for m in s['seaweedfs']['volumes'])")"
 
 eval "$(grep '^DATA_SERVICES_RE=' "$ROOT/migration/upgrade.sh")"
 check "upgrade.sh keeps seaweedfs up as data, not as the application" \
     "$([[ seaweedfs =~ $DATA_SERVICES_RE ]] && ! [[ backend =~ $DATA_SERVICES_RE ]]; echo $?)"
+check "the release assets carry upgrade/, which make update reads" \
+    "$(grep -qx '            upgrade/\*\*' "$ROOT/.github/workflows/make_release.yml"; echo $?)"
 check "make restart removes the containers of services the files no longer list (2.0.x MinIO)" \
     "$(awk '/^restart:/{f=1; next} f && /^[a-z]/{exit} f' "$ROOT/Makefile" | grep -q 'docker compose down --remove-orphans'; echo $?)"
 

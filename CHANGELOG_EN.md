@@ -9,6 +9,7 @@ All notable changes to this project are documented in this file.
 - From 2.0.1, update once with `git pull && make update`; after that `make update` is enough: it downloads the release files and images itself, dumps the main database and only then switches the version; when the backend of the new release does not come up, `make update` fails.
 - The dump does not cover the metrics database, and once TimescaleDB is upgraded 2.0.1 no longer starts on it. To be able to roll back, take a snapshot of the server or a copy of the volumes (README, "Updating").
 - Logins that differ only by letter case stop the update before any change: rename or delete one login of each pair in the admin panel.
+- The file storage runs on a separate docker network `<DOCKER_NET_NAME>_storage`. If the subnet of the main network is set in `docker-compose.override.yml`, set the subnet of this network there too.
 - The `branding/` directory is handed to the `nobody` user on every start: put your files there with `sudo` or upload them in the admin panel.
 - A controller can be added only if the cloud server sends metrics to `on-premise-metrics.wirenboard.cloud`. A proxy to the internet is set with `HTTPS_PROXY` in `.env`.
 - Backend images are built on Debian 13. If emails stop going out with an SSL error, the mail server uses outdated encryption: update it or change `EMAIL_HOST`.
