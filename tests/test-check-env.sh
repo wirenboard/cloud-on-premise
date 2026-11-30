@@ -77,5 +77,19 @@ printf '%s' "$(make check-env 2>&1 || true)" | grep -q "METRICS_RETENTION_DAYS"
 check "absent means the default, not an error" "$([ $? -ne 0 ]; echo $?)"
 
 echo
+echo "web console timeouts are whole numbers, or webssh does not start"
+timeout_refused() { # variable, value -> 0 when check-env complains about it
+    setup
+    printf 'ABSOLUTE_SERVER=cloud.example.com\nEMAIL_ENABLED=True\n%s=%s\n' "$1" "$2" > .env
+    printf '%s' "$(make check-env 2>&1 || true)" | grep -q "$1 must be a whole number"
+}
+for var in WS_RESUME_GRACE SFTP_TIMEOUT DELETE_TIMEOUT; do
+    check "$var=600 is accepted" "$(! timeout_refused "$var" 600; echo $?)"
+    for v in 10m 1.5 -1; do
+        check "$var='$v' is refused" "$(timeout_refused "$var" "$v"; echo $?)"
+    done
+done
+
+echo
 if [ "$failures" -ne 0 ]; then echo "FAILED: $failures check(s)"; exit 1; fi
 echo "all checks passed"

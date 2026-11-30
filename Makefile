@@ -220,6 +220,8 @@ test:
 	@printf "\n"
 	@bash tests/test-update-path.sh
 	@printf "\n"
+	@bash tests/test-changelog-section.sh
+	@printf "\n"
 	@bash migration/tests/test-migrate-env.sh
 	@printf "\n"
 	@bash migration/tests/test-upgrade-gate.sh
@@ -343,6 +345,16 @@ endif
 		case "$$var" in *_USER) printf '%s' "$$val" | grep -q ':' && why="a colon";; esac; \
 		if [ -n "$$why" ]; then \
 			printf "$(RED)ERROR: %s contains %s — it goes into a credential URL and would break it.$(NC)\n" "$$var" "$$why"; \
+			bad=1; \
+		fi; \
+	done; \
+	[ $$bad -eq 0 ] || exit 1
+	@bad=0; \
+	for var in WS_RESUME_GRACE WS_RESUME_GRACE_PAGE_CLOSED WS_RESUME_BUFFER_SIZE WS_RESUME_MAX_DETACHED \
+	           WS_RESUME_BUSY_PING_TIMEOUT SSH_CHANNEL_TIMEOUT SFTP_TIMEOUT DELETE_TIMEOUT; do \
+		val="$$(bash scripts/env.sh get "$$var" $(ENV_FILE))"; \
+		if [ -n "$$val" ] && ! printf '%s' "$$val" | grep -Eq '^[0-9]+$$'; then \
+			printf "$(RED)ERROR: %s must be a whole number, it is '%s' — the web console would not start.$(NC)\n" "$$var" "$$val"; \
 			bad=1; \
 		fi; \
 	done; \

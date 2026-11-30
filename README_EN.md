@@ -224,7 +224,7 @@ make restart
 Besides the assets, you can override the product name, links, and color shown in the web UI and the web console. Uncomment and fill in these variables in `.env`:
 
 ```text
-SERVICE_NAME       — product name: UI texts and the browser tab title (default: "Wiren Board Cloud")
+SERVICE_NAME       — product name while the cloud does not respond, in the metrics dashboards and in the web console while the admin field is empty (default: "Wiren Board Cloud")
 SERVICE_STATUS_URL — your service status page link (not set or empty — the status link is hidden)
 SERVICE_DOCS_URL   — documentation link (not set — Wiren Board wiki; empty — the docs link is hidden)
 SERVICE_DOCS_URL_EN — documentation link for the English interface (not set — SERVICE_DOCS_URL is used, and if that is not set either — the English Wiren Board wiki)
@@ -521,6 +521,7 @@ Run all commands from the repo root.
 | `make check-certs`       | Check certificate availability and validity                  |
 | `make generate-env`      | Generate missing tokens/secrets                              |
 | `make generate-jwt`      | Generate or update JWT keys                                  |
+| `make generate-s3-keys`  | Generate the file storage keys if `.env` has none            |
 | `make generate-tunnel-token`  | Generate token for SSH/HTTP tunnels                     |
 | `make generate-django-secret` | Generate Django SECRET_KEY                              |
 | `make run`               | Full launch cycle (generate-env, cert check, build and start containers) |
