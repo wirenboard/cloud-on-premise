@@ -604,13 +604,15 @@ place. The key change: **the email becomes the login** — it is mandatory, uniq
 the account name. The new schema requires this but does not repair the data itself, so the
 database has to be put in order before the migration — that is what `make upgrade` does.
 
-First the installation moves to 2.0.1 with that release's `make upgrade`, then it is updated to the new
-version (see "Updating"). The step to 2.0.1:
+First the installation moves to 2.0.1 with that release's `make upgrade`, then it returns to the branch
+and is updated to the new version (see "Updating"):
 
 ```bash
 git fetch --tags
 git checkout v2.0.1
 make upgrade
+git checkout -
+make update
 ```
 
 `make upgrade` runs its checks while the cloud keeps serving and changes nothing until all of them pass,

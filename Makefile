@@ -158,8 +158,9 @@ check-not-1x:
 		printf "$(RED)ERROR: this installation is still on 1.x%s.$(NC)\n" "$${old_img:+ (running $$old_img)}$${old_env:+ ($$old_env)}"; \
 		printf "$(YELLOW)Starting %s here would migrate the database on image start, and that$(NC)\n" "$(VERSION)"; \
 		printf "$(YELLOW)migration aborts on a 1.x database: the cloud stops and no backup exists.$(NC)\n"; \
-		printf "$(YELLOW)Run 'make upgrade' instead — it backs up, repairs the accounts and$(NC)\n"; \
-		printf "$(YELLOW)migrates in the right order. Afterwards 'make update' works as usual.$(NC)\n"; \
+		printf "$(YELLOW)Upgrade to 2.0.1 with its 'make upgrade' first — it backs up, repairs the accounts$(NC)\n"; \
+		printf "$(YELLOW)and migrates in the right order — then update:$(NC)\n"; \
+		printf "$(YELLOW)  git fetch --tags && git checkout v2.0.1 && make upgrade && git checkout - && make update$(NC)\n"; \
 		exit 1; \
 	fi
 
