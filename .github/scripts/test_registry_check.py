@@ -1,3 +1,4 @@
+import json
 import os
 import tempfile
 import unittest
@@ -82,9 +83,46 @@ class FakeRegistry:
             raise urllib.error.HTTPError(self.path, 404, "not found", {}, None)
         return b"{}"
 
+    def pullable(self, tag):
+        self.manifest(tag)
+
     def labels(self, tag):
         self.manifest(tag)
         return {rc.VERSION_LABEL: self.label}
+
+
+class PullableTest(unittest.TestCase):
+    INDEX = {"manifests": [{"digest": "sha256:amd", "platform": {"os": "linux", "architecture": "amd64"}}]}
+    IMAGE = {"config": {"digest": "sha256:cfg"}, "layers": [{"digest": "sha256:l1"}, {"digest": "sha256:l2"}]}
+
+    def registry(self, closed=()):
+        calls = []
+
+        def request(method, url, accept=None):
+            calls.append((method, url.rsplit("/", 1)[-1]))
+            if url.endswith("/manifests/2.1.0"):
+                return json.dumps(self.INDEX).encode()
+            if url.endswith("/manifests/sha256:amd"):
+                return json.dumps(self.IMAGE).encode()
+            if url.rsplit("/", 1)[-1] in closed:
+                raise urllib.error.HTTPError(url, 403, "denied", {}, None)
+            return b""
+
+        registry = rc.Registry("ghcr.io", "wirenboard/on-premise/wbc-backend")
+        registry.request = request
+        return registry, calls
+
+    def test_checks_config_and_every_layer_of_amd64(self):
+        registry, calls = self.registry()
+        registry.pullable("2.1.0")
+        self.assertEqual([c for c in calls if c[0] == "HEAD"], [("HEAD", "sha256:cfg"), ("HEAD", "sha256:l1"), ("HEAD", "sha256:l2")])
+
+    def test_closed_layer_is_not_pullable(self):
+        registry, _ = self.registry(closed={"sha256:l2"})
+        with mock.patch.object(rc, "Registry", lambda *_: registry):
+            rows, failed = rc.check_pullable(["ghcr.io/wirenboard/on-premise/wbc-backend:2.1.0"])
+        self.assertEqual(failed, 1)
+        self.assertIn("HTTP 403", rows[0][1])
 
 
 @mock.patch.object(rc, "Registry", FakeRegistry)

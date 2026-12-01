@@ -27,6 +27,11 @@ on:
 permissions:
   contents: read
 
+# The waiter matches receiver runs by start time only, so overlapping runs would take each other's builds.
+concurrency:
+  group: build-all-onpremise
+  cancel-in-progress: false
+
 jobs:
   read_version:
     runs-on: ubuntu-latest
