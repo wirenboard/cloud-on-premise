@@ -147,6 +147,7 @@ failed() {
     exit 1
 }
 
+old_images="$(compose ps -a --format '{{.Image}}' | LC_ALL=C sort -u)" || old_images=""
 compose down --remove-orphans || failed "the old containers did not stop"
 docker image prune -f || true
 
@@ -201,4 +202,8 @@ broken="$(docker inspect -f '{{.Name}} {{.State.Status}} {{.RestartCount}} {{.St
     failed "could not read the state of the containers"
 [ -z "$broken" ] || failed "the backend is up, but these containers crash: ${broken//$'\n'/ }"
 "$MAKE" check-metrics-schema
+# The images of the version it updated from; one another container still uses stays.
+new_images="$(compose config --images | LC_ALL=C sort -u)" &&
+    LC_ALL=C comm -23 <(printf '%s\n' "$old_images") <(printf '%s\n' "$new_images") | grep . |
+    xargs docker rmi >/dev/null 2>&1 || true
 say "The cloud runs $VERSION." "$GREEN"
