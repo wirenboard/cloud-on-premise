@@ -142,7 +142,7 @@ say "Database dump: $dump" "$GREEN"
 failed() {
     say "ERROR: the update to $VERSION stopped: $1." "$RED"
     say "A dump of the database taken before the update: $dump." "$YELLOW"
-    say "See 'docker compose logs', fix the cause and run 'make update' again;" "$YELLOW"
+    say "See 'docker compose logs', fix the cause and ${2:-run 'make update' again};" "$YELLOW"
     say "how to roll back instead is in the README section \"Обновление\" / \"Updating\"." "$YELLOW"
     exit 1
 }
@@ -165,7 +165,8 @@ if [ "$one_time" = 1 ]; then
     fi
 fi
 
-compose up -d --build --remove-orphans || failed "the containers of $VERSION did not start"
+# None of the new containers runs, so 'make update' would find no cloud to switch.
+compose up -d --build --remove-orphans || failed "the containers of $VERSION did not start" "start them with 'make run'"
 # The backend migrates before it serves, and its healthcheck turns unhealthy while a long
 # migration still runs, which `up --wait` takes for a failure: only a restart is one.
 say "------ Waiting for the backend to migrate the database and start ------" "$NC"
