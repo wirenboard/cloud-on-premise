@@ -218,51 +218,8 @@ jobs:
           # 1. Bump VERSION (no trailing newline — matches existing file).
           printf '%s' "$NEW_VERSION" > VERSION
 
-          # 2. Update both CHANGELOGs. Heading map EN -> RU.
-          python3 <<'PY'
-          import os, pathlib, datetime, re
-
-          version  = os.environ["NEW_VERSION"]
-          en_head  = os.environ["CHANGELOG_SECTION"]
-          ru_entry = os.environ.get("CHANGELOG_ENTRY", "").strip()
-          en_entry = os.environ.get("CHANGELOG_ENTRY_EN", "").strip()
-          today    = datetime.date.today().isoformat()
-
-          ru_heading_map = {
-              "Added":   "Добавлено",
-              "Changed": "Изменено",
-              "Fixed":   "Исправлено",
-          }
-          ru_head = ru_heading_map[en_head]
-
-          targets = [
-              ("CHANGELOG.md",    ru_head, ru_entry or "TODO"),
-              ("CHANGELOG_EN.md", en_head, en_entry or "TODO"),
-          ]
-
-          for path_str, heading, entry in targets:
-              p = pathlib.Path(path_str)
-              if not p.exists():
-                  print(f"WARN: {path_str} does not exist — skipping")
-                  continue
-              text = p.read_text(encoding="utf-8")
-
-              section = (
-                  f"## [{version}] - {today}\n\n"
-                  f"### {heading}\n\n"
-                  f"- {entry}\n\n"
-              )
-
-              m = re.search(r"^## \[", text, re.M)
-              if m:
-                  new_text = text[:m.start()] + section + text[m.start():]
-              else:
-                  sep = "" if text.endswith("\n\n") else ("\n" if text.endswith("\n") else "\n\n")
-                  new_text = text + sep + section
-
-              p.write_text(new_text, encoding="utf-8")
-              print(f"==> Updated {path_str}")
-          PY
+          # 2. Date the version's section in both CHANGELOGs, or add one.
+          python3 .github/scripts/changelog_section.py
 
           # 3. Commit and push.
           git add VERSION CHANGELOG.md CHANGELOG_EN.md
