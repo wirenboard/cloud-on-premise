@@ -66,7 +66,7 @@ x-backend-common-env: &backend-common-env
   AWS_S3_REGION_NAME: "eu-west-1"
   EMAIL_FALLBACK_URLS: ${EMAIL_FALLBACK_URLS:-}
   HTTPS_PROXY: ${HTTPS_PROXY:-}
-  NO_PROXY: "localhost,127.0.0.1,postgres,timescale,redis,seaweedfs,clients-grafana,tunnel,tunnel-webhooks-backend,backend,webssh${NO_PROXY:+,${NO_PROXY}}"
+  NO_PROXY: "localhost,127.0.0.1,postgres,timescale,redis,seaweedfs,clients-grafana,tunnel,tunnel-webhooks-backend,backend,webssh${NO_PROXY:+,}${NO_PROXY:-}"
   # Read once by the site_settings migrations: no value leaves the variable unset (the default), an empty one hides the link.
   SERVICE_NAME:
   PRIMARY_COLOR:
