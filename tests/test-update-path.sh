@@ -305,6 +305,8 @@ setup 2.1.0
 out="$(FAKE_IMAGES="$(img 2.0.1)" FAKE_FAIL='up -d --build' update)"; rc=$?
 check "a failed start fails the update" "$([ $rc -ne 0 ] && echo 0 || echo 1)"
 check "and names the dump to roll back to" "$(printf '%s' "$out" | grep -q 'backups/pg-update-2.0.1-20261126-120000.sql.gz'; echo $?)"
+check "and tells to start the new containers with make run, which make update refuses" \
+    "$(printf '%s' "$out" | grep -q "fix the cause and start them with 'make run'"; echo $?)"
 check "records no version" "$([ -e .last-run-version ] && echo 1 || echo 0)"
 
 setup 2.1.0
