@@ -135,12 +135,15 @@ You only need to upgrade **if** you are currently running version 1.x — the ve
 
 ## How to upgrade (1.x → 2.0)
 
-A single command does everything. The `upgrade` target only appeared in 2.0, so it does not
-exist on a 1.x checkout:
+The migration is done by `make upgrade` of release 2.0.1; a 1.x checkout has no such target.
+Then the installation is updated to the latest release:
 
 ```bash
-git pull
+git fetch --tags
+git checkout v2.0.1
 make upgrade
+git checkout -
+make update
 ```
 
 There is no way around it: while the installation is still on 1.x, `make run`,

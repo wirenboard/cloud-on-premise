@@ -107,10 +107,10 @@ help:
 	@printf "  generate-env             Generate all secrets and variables (non-destructive)\n"
 	@printf "  run                      Full project launch: generate-env, check-certs, start containers\n"
 	@printf "  run-no-cert-check        Launch without checking TLS certificates (not recommended)\n"
-	@printf "  stop                     Stop containers\n"
+	@printf "  stop                     Stop containers without removing them\n"
 	@printf "  restart                  Restart containers (with cert check)\n"
-	@printf "  update                   Update images, rebuild and start\n"
-	@printf "  upgrade                  1.x -> 2.x upgrade: checks, then backup, stop, migrate, start\n"
+	@printf "  update                   Update the running cloud to the latest release: git pull, checks, images, backup\n"
+	@printf "  upgrade                  1.x -> 2.0.1 upgrade, run from the v2.0.1 files (README, 1.x)\n"
 	@printf "  fix-users                Run migration_doctor (MODE=scan|auto|resolve|dump|apply)\n"
 	@printf "  backup                   Back up PostgreSQL (+ InfluxDB if present) into ./backups\n"
 	@printf "  reload-certs             Apply a renewed TLS certificate (restarts Traefik only)\n"
@@ -118,6 +118,7 @@ help:
 	@printf "  generate-jwt             Generate/update keys for JWT\n"
 	@printf "  generate-tunnel-token    Generate SSH/HTTP tunnel token\n"
 	@printf "  generate-django-secret   Generate Django secret key\n"
+	@printf "  generate-s3-keys         Generate S3 storage keys\n"
 
 #------------------------------------------------------------------------------
 # [ INTROSPECTION ] -----------------------------------------------------------
@@ -157,8 +158,49 @@ check-not-1x:
 		printf "$(RED)ERROR: this installation is still on 1.x%s.$(NC)\n" "$${old_img:+ (running $$old_img)}$${old_env:+ ($$old_env)}"; \
 		printf "$(YELLOW)Starting %s here would migrate the database on image start, and that$(NC)\n" "$(VERSION)"; \
 		printf "$(YELLOW)migration aborts on a 1.x database: the cloud stops and no backup exists.$(NC)\n"; \
-		printf "$(YELLOW)Run 'make upgrade' instead — it backs up, repairs the accounts and$(NC)\n"; \
-		printf "$(YELLOW)migrates in the right order. Afterwards 'make update' works as usual.$(NC)\n"; \
+		printf "$(YELLOW)Upgrade to 2.0.1 with its 'make upgrade' first — it backs up, repairs the accounts$(NC)\n"; \
+		printf "$(YELLOW)and migrates in the right order — then update:$(NC)\n"; \
+		printf "$(YELLOW)  git fetch --tags && git checkout v2.0.1 && make upgrade && git checkout - && make update$(NC)\n"; \
+		exit 1; \
+	fi
+
+#------------------------------------------------------------------------------
+# [ VERSION GUARD ] -----------------------------------------------------------
+
+RUN_RECORD := $(shell bash scripts/env.sh record)
+
+define record_run
+	bash scripts/env.sh record-run "$(VERSION)"
+endef
+
+# After `git pull` the files are newer than the running stack; starting them here
+# would migrate the database with no backup to roll back to.
+.PHONY: check-running-version
+check-running-version:
+	@running="$$(VERSION=$(VERSION) bash scripts/env.sh versions -a)"; \
+	if [ -n "$$running" ] && [ "$$running" != "$(VERSION)" ]; then \
+		printf "$(RED)ERROR: the running stack is %s, the files are %s.$(NC)\n" "$$running" "$(VERSION)"; \
+		if [ -z "$$(VERSION=$(VERSION) docker compose ps -q --status running 2>/dev/null)" ]; then \
+			printf "$(YELLOW)The stack is stopped: start it with its own files, return to these and update:$(NC)\n"; \
+			printf "$(YELLOW)  git checkout v%s && make run && git checkout - && make update$(NC)\n" "$${running%%-*}"; \
+		else \
+			printf "$(YELLOW)Run 'make update': it checks the release conditions, backs up the database and switches.$(NC)\n"; \
+		fi; \
+		exit 1; \
+	fi; \
+	[ -z "$$running" ] || exit 0; \
+	data="$$(VERSION=$(VERSION) bash scripts/env.sh pg-data)"; \
+	[ -n "$$data" ] || exit 0; \
+	last="$$(tr -d '[:space:]' 2>/dev/null < $(RUN_RECORD))"; \
+	if [ "$$last" != "$(VERSION)" ]; then \
+		printf "$(RED)ERROR: the database of %s is here (%s) with no containers, the files are %s.$(NC)\n" "$${last:-an unrecorded version}" "$$data" "$(VERSION)"; \
+		printf "$(YELLOW)Starting %s on it would migrate the database with no backup to roll back to.$(NC)\n" "$(VERSION)"; \
+		printf "$(YELLOW)Start the version that ran last with its own files, return to these and update:$(NC)\n"; \
+		if [ -n "$$last" ]; then \
+			printf "$(YELLOW)  git checkout v%s && make run && git checkout - && make update$(NC)\n" "$${last%%-*}"; \
+		else \
+			printf "$(YELLOW)  git checkout v<that version> && make run && git checkout - && make update$(NC)\n"; \
+		fi; \
 		exit 1; \
 	fi
 
@@ -171,6 +213,12 @@ check-not-1x:
 test:
 	@printf "\n\n\033[1;37m%s\033[0m\n" "=====================[ TESTS ]====================="
 	@bash tests/test-check-env.sh
+	@printf "\n"
+	@bash tests/test-compose-env.sh
+	@printf "\n"
+	@bash tests/test-update-path.sh
+	@printf "\n"
+	@bash tests/test-changelog-section.sh
 	@printf "\n"
 	@bash migration/tests/test-migrate-env.sh
 	@printf "\n"
@@ -299,6 +347,21 @@ endif
 		fi; \
 	done; \
 	[ $$bad -eq 0 ] || exit 1
+	@bad=0; \
+	for var in WS_RESUME_GRACE WS_RESUME_GRACE_PAGE_CLOSED WS_RESUME_BUFFER_SIZE WS_RESUME_MAX_DETACHED \
+	           SSH_CHANNEL_TIMEOUT SFTP_TIMEOUT DELETE_TIMEOUT; do \
+		val="$$(bash scripts/env.sh getcompose "$$var" $(ENV_FILE))"; \
+		if [ -n "$$val" ] && ! printf '%s' "$$val" | grep -Eq '^[0-9]+$$'; then \
+			printf "$(RED)ERROR: %s must be a whole number, it is '%s' — the web console would not start.$(NC)\n" "$$var" "$$val"; \
+			bad=1; \
+		fi; \
+	done; \
+	val="$$(bash scripts/env.sh getcompose WS_RESUME_BUSY_PING_TIMEOUT $(ENV_FILE))"; \
+	if [ -n "$$val" ] && ! printf '%s' "$$val" | grep -Eq '^[0-9]+(\.[0-9]+)?$$'; then \
+		printf "$(RED)ERROR: WS_RESUME_BUSY_PING_TIMEOUT must be a number of seconds, it is '%s' — the web console would not start.$(NC)\n" "$$val"; \
+		bad=1; \
+	fi; \
+	[ $$bad -eq 0 ] || exit 1
 	@result=0; \
 	for var in $(REQUIRED_VARS); do \
 		if ! grep -Eq '^[[:space:]]*'$${var}'=' $(ENV_FILE); then \
@@ -357,6 +420,12 @@ generate-django-secret:
 	@printf "\n\033[0;37m%s\033[0m\n" "------ Generating Django secret ------"
 	$(call gen_token,SECRET_KEY,openssl rand -base64 50 | tr -dc 'A-Za-z0-9!@#$%^&*(-_=+)' | cut -c1-50)
 
+.PHONY: generate-s3-keys
+generate-s3-keys:
+	@printf "\n\033[0;37m%s\033[0m\n" "------ Generating S3 storage keys ------"
+	$(call gen_token,MINIO_ROOT_USER,openssl rand -base64 24 | tr -dc 'A-Za-z0-9' | head -c 20)
+	$(call gen_token,MINIO_ROOT_PASSWORD,openssl rand -base64 48 | tr -dc 'A-Za-z0-9' | head -c 40)
+
 .PHONY: generate-absolute-server-regex
 generate-absolute-server-regex:
 	@printf "\n\033[0;37m%s\033[0m\n" "------ Generating ABSOLUTE_SERVER_REGEX ------"
@@ -391,6 +460,7 @@ generate-env:
 	@${MAKE} generate-tunnel-token
 	@${MAKE} generate-metrics-passwords
 	@${MAKE} generate-django-secret
+	@${MAKE} generate-s3-keys
 	@${MAKE} generate-absolute-server-regex
 	@${MAKE} generate-jwt
 	@bash ./scripts/fetch-geoip.sh
@@ -429,9 +499,11 @@ run:
 	@printf "\n\n\033[1;37m%s\033[0m\n" "=====================[ LAUNCHING DOCKER COMPOSE ]====================="
 	@$(call require_version)
 	@${MAKE} check-not-1x
+	@${MAKE} check-running-version
 	@${MAKE} generate-env
 	@${MAKE} check-certs
-	@VERSION=$(VERSION) docker compose up -d --build
+	@VERSION=$(VERSION) docker compose up -d --build --remove-orphans
+	@$(call record_run)
 	@${MAKE} check-metrics-schema
 
 .PHONY: run-no-cert-check
@@ -439,39 +511,38 @@ run-no-cert-check:
 	@printf "\n\n\033[1;37m%s\033[0m\n" "=====================[ LAUNCHING DOCKER COMPOSE (NO CERT CHECK) ]====================="
 	@$(call require_version)
 	@${MAKE} check-not-1x
+	@${MAKE} check-running-version
 	@${MAKE} generate-env
 	@${MAKE} check-cert-paths
-	@VERSION=$(VERSION) docker compose up -d --build
+	@VERSION=$(VERSION) docker compose up -d --build --remove-orphans
+	@$(call record_run)
 	@${MAKE} check-metrics-schema
 
 .PHONY: update
 update:
-	@printf "\n\n\033[1;37m%s\033[0m\n" "=====================[ UPDATING IMAGES AND RESTARTING CONTAINERS ]====================="
+	@printf "\n\n\033[1;37m%s\033[0m\n" "=====================[ UPDATING ]====================="
 	@$(call require_version)
 	@${MAKE} check-not-1x
-	@${MAKE} generate-env
-	@${MAKE} check-certs
-	@VERSION=$(VERSION) docker compose pull
-	@VERSION=$(VERSION) docker compose down
-	docker image prune -f
-	docker container prune -f
-	@VERSION=$(VERSION) docker compose up -d --build
-	@${MAKE} check-metrics-schema
+	@MAKE="$(MAKE)" bash ./scripts/update.sh
 
 .PHONY: stop
 stop:
 	@printf "\n\n\033[1;37m%s\033[0m\n" "=====================[ STOPPING CONTAINERS ]====================="
 	@$(call require_version)
-	@VERSION=$(VERSION) docker compose down
+	@export VERSION=$(VERSION); docker compose stop && \
+		left="$$(docker compose ps -q --status running)" && \
+		if [ -n "$$left" ]; then docker stop $$left; fi
 
 .PHONY: restart
 restart:
 	@printf "\n\n\033[1;37m%s\033[0m\n" "=====================[ RESTARTING CONTAINERS ]====================="
 	@$(call require_version)
 	@${MAKE} check-not-1x
+	@${MAKE} check-running-version
 	@${MAKE} generate-env
 	@${MAKE} check-certs
-	@export VERSION=$(VERSION); docker compose down && docker compose up -d --build
+	@export VERSION=$(VERSION); docker compose down --remove-orphans && docker compose up -d --build
+	@$(call record_run)
 	@${MAKE} check-metrics-schema
 
 # Traefik reads the certificate files once at startup, so a renewed certificate

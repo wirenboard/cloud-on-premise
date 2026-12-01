@@ -12,6 +12,8 @@ tls/*.pem
 .env
 .env.bak-*
 
+.last-run-version
+
 # python bytecode from running the migration doctor locally
 __pycache__/
 *.pyc
@@ -40,6 +42,9 @@ CLAUDE.md
 
 # GeoIP database (operator-provided, see README)
 geoip/*.mmdb
+
+# Left behind by an interrupted tests/test-timescale-upgrade.sh
+.tsupgrade.*
 
 # Local review working notes (never tracked)
 REVIEW-*.md
