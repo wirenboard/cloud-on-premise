@@ -173,6 +173,8 @@ test:
 	@printf "\n\n\033[1;37m%s\033[0m\n" "=====================[ TESTS ]====================="
 	@bash tests/test-check-env.sh
 	@printf "\n"
+	@bash tests/test-compose-env.sh
+	@printf "\n"
 	@bash tests/test-changelog-section.sh
 	@printf "\n"
 	@bash migration/tests/test-migrate-env.sh
@@ -301,6 +303,21 @@ endif
 			bad=1; \
 		fi; \
 	done; \
+	[ $$bad -eq 0 ] || exit 1
+	@bad=0; \
+	for var in WS_RESUME_GRACE WS_RESUME_GRACE_PAGE_CLOSED WS_RESUME_BUFFER_SIZE WS_RESUME_MAX_DETACHED \
+	           SSH_CHANNEL_TIMEOUT SFTP_TIMEOUT DELETE_TIMEOUT; do \
+		val="$$(bash scripts/env.sh getcompose "$$var" $(ENV_FILE))"; \
+		if [ -n "$$val" ] && ! printf '%s' "$$val" | grep -Eq '^[0-9]+$$'; then \
+			printf "$(RED)ERROR: %s must be a whole number, it is '%s' — the web console would not start.$(NC)\n" "$$var" "$$val"; \
+			bad=1; \
+		fi; \
+	done; \
+	val="$$(bash scripts/env.sh getcompose WS_RESUME_BUSY_PING_TIMEOUT $(ENV_FILE))"; \
+	if [ -n "$$val" ] && ! printf '%s' "$$val" | grep -Eq '^[0-9]+(\.[0-9]+)?$$'; then \
+		printf "$(RED)ERROR: WS_RESUME_BUSY_PING_TIMEOUT must be a number of seconds, it is '%s' — the web console would not start.$(NC)\n" "$$val"; \
+		bad=1; \
+	fi; \
 	[ $$bad -eq 0 ] || exit 1
 	@result=0; \
 	for var in $(REQUIRED_VARS); do \

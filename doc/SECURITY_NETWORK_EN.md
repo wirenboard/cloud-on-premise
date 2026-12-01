@@ -37,6 +37,7 @@ network.
 | telegraf | — | no | Controller metrics ingest; reachable through Traefik: `https://metrics-ingest.your-domain.com` (mTLS) |
 | clients-grafana (Grafana) | — | no | User metrics dashboards; reachable through Traefik: `https://metrics.your-domain.com` |
 | seaweedfs | — | no | Object storage, only on a separate network `<DOCKER_NET_NAME>_storage` with no way out, joined only by the backend image containers (backend, agent_backend, tunnel-webhooks-backend, workers, scheduler) |
+| branding-init | — | no | One-off run: hands the `branding/` directory to the backend user |
 | backend / agent_backend / tunnel-webhooks-backend | — | no | API (`:8000`), reachable by Traefik, tunnel_auth, frontend and tunnel (webhook) |
 | webssh | — | no | SSH-in-browser (`:8888`), proxied through tunnel_auth — the internal tunnel-connection authorization service |
 | frontend | — | no | SPA, reachable by Traefik only |
@@ -138,7 +139,7 @@ flowchart LR
 
 _Legend: **red** — public ports (open to the outside), **blue** — external
 services (outbound connections, egress); dotted lines — outbound traffic.
-**Metrics** are sent to WB only in the free (FREE) edition; **email** — only
+**Metrics** are sent to WB only in the free (FREE) edition, the only one so far; **email** — only
 when `EMAIL_ENABLED=True` is set explicitly (the variable is mandatory since 2.0)._
 
 ## 5. Who initiates connections
@@ -177,7 +178,7 @@ optional (see §7).
 
 **Metrics to the WB server (egress).** The installation **must** send anonymous
 metrics to our server `https://on-premise-metrics.wirenboard.cloud` (free
-edition, up to 100 controllers). If this egress is blocked by a firewall, the
+edition, up to 100 controllers; there is no other edition yet). If this egress is blocked by a firewall, the
 cloud keeps working but **new controllers cannot be added**. The exact set of
 metrics being sent is visible in the admin panel: "On-Premise" → "Metrics".
 Internally, controller metrics are stored in the local **TimescaleDB** (no host
