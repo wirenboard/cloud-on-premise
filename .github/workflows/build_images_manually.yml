@@ -104,3 +104,10 @@ jobs:
           TAG="$VERSION"
           [[ "$TARGET" == "release" ]] || TAG="$VERSION-$TARGET"
           python3 .github/scripts/registry_check.py label --version "$VERSION" --tag "$TAG"
+
+  explain-guard:
+    if: inputs.REGISTRY == 'ghcr.io'
+    permissions:
+      contents: read
+      packages: write
+    uses: ./.github/workflows/build_explain_guard.yml
