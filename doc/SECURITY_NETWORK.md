@@ -33,7 +33,7 @@ Traefik (443) — `https://metrics-ingest.your-domain.com` (Telegraf, mTLS), а
 | explain-guard | — | нет | Разовая задача при запуске: кладёт библиотеку `wb_explain_guard` для timescale в том и завершается |
 | telegraf | — | нет | Приём метрик с контроллеров; доступен через Traefik: `https://metrics-ingest.your-domain.com` (mTLS) |
 | clients-grafana (Grafana) | — | нет | Пользовательские дашборды метрик; доступна через Traefik: `https://metrics.your-domain.com` |
-| minio | — | нет | Объектное хранилище, только внутри сети |
+| seaweedfs | — | нет | Объектное хранилище, только в отдельной сети `<DOCKER_NET_NAME>_storage` без выхода наружу: в неё входят только контейнеры образа backend (backend, agent_backend, tunnel-webhooks-backend, воркеры, scheduler) |
 | backend / agent_backend / tunnel-webhooks-backend | — | нет | API (`:8000`), доступны Traefik'у, tunnel_auth, frontend и tunnel (webhook) |
 | webssh | — | нет | SSH-в-браузере (`:8888`), проксируется через tunnel_auth — внутренний сервис авторизации туннельных подключений |
 | frontend | — | нет | SPA, доступен только Traefik'у |
@@ -98,7 +98,7 @@ flowchart LR
             direction TB
             pg["PostgreSQL"]
             redis["Redis"]
-            minio["MinIO"]
+            seaweedfs["SeaweedFS"]
             timescale["TimescaleDB"]
         end
     end
@@ -122,7 +122,7 @@ flowchart LR
     grafana --> timescale
     backend --> pg
     backend --> redis
-    backend --> minio
+    backend --> seaweedfs
     backend --> timescale
     wbcloud <-.-|"метрики — только FREE-версия"| backend
     smtp <-.-|"почта — если EMAIL_ENABLED=True"| backend
@@ -145,7 +145,8 @@ _Легенда: **красный** — публичные порты (откр�
 | Дашборды метрик | Браузер оператора | Traefik → Grafana (`metrics.your-domain.com`) | 443 | вход |
 | Туннели контроллеров | **Контроллер WB** | tunnel (FRP) | 7107 | **вход** (контроллер дозванивается в облако) |
 | Tunnel dashboard | Браузер админа | tunnel | 7501 | вход (опц., см. §7) |
-| БД / кэш / хранилище / метрики | backend, worker, telegraf, grafana | postgres / redis / minio / timescale | — | внутри сети |
+| БД / кэш / метрики | backend, worker, telegraf, grafana | postgres / redis / timescale | — | внутри сети |
+| Хранилище | контейнеры образа backend | seaweedfs | — | отдельная сеть без выхода наружу |
 | **Метрики к WB** | backend | `on-premise-metrics.wirenboard.cloud` | 443 | **исход (egress)** — только в бесплатной (FREE) версии |
 | Почта | backend | SMTP (`EMAIL_HOST`) | `EMAIL_PORT` (в примере 587) | исход — только при `EMAIL_ENABLED=True` |
 
@@ -196,7 +197,7 @@ RequireAndVerifyClientCert` — см. `traefik/traefik-check-ca.toml` и labels 
 > публикует порты в обход ufw.
 
 **НЕ открывать наружу:** порты postgres / redis / timescale / telegraf / grafana /
-minio / backend:8000 / webssh:8888 — они только внутри docker-сети.
+seaweedfs / backend:8000 / webssh:8888 — они только внутри docker-сети.
 
 ### OUTBOUND — egress
 
@@ -204,7 +205,7 @@ minio / backend:8000 / webssh:8888 — они только внутри docker-�
 |------------|------|------|----------------|
 | Метрики WB | `on-premise-metrics.wirenboard.cloud` | 443 | Закрытие = нельзя добавлять контроллеры (в бесплатной версии отправка обязательна) |
 | Почта | `EMAIL_HOST` (SMTP) | `EMAIL_PORT` (в примере 587) | Да — задайте `EMAIL_ENABLED=False` (приглашения тогда передаются ссылкой из админ-панели) |
-| Docker-образы (установка/обновление) | `ghcr.io` + `registry-1.docker.io` / `docker.io` (postgres, redis, timescale, wbc-timescale-guard, telegraf, grafana, minio, traefik) | 443 | Нужен только на время установки/обновления; в остальное время можно закрыть |
+| Docker-образы (установка/обновление) | `ghcr.io` (образы облака, wbc-timescale-guard, seaweedfs) + `registry-1.docker.io` / `docker.io` (postgres, redis, timescale, telegraf, grafana, traefik) | 443 | Нужен только на время установки/обновления; в остальное время можно закрыть |
 | База геолокации сессий | `download.db-ip.com` | 443 | Да — нужен только при `GEOIP_ENABLED=True` и только в момент загрузки базы (`make run`, `make update-geoip`) |
 
 > **TLS-сертификаты.** Инсталляция сама наружу за сертификатами **не ходит** —

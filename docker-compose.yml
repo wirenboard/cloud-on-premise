@@ -61,9 +61,12 @@ x-backend-common-env: &backend-common-env
   ADMIN_PASSWORD: ${ADMIN_PASSWORD}
   AWS_ACCESS_KEY_ID: ${MINIO_ROOT_USER:-minio_login}
   AWS_SECRET_ACCESS_KEY: ${MINIO_ROOT_PASSWORD:-minio_pass}
-  AWS_S3_ENDPOINT_URL: "http://minio:9000"
+  AWS_S3_ENDPOINT_URL: "http://seaweedfs:8333"
   AWS_STORAGE_BUCKET_NAME: "media"
   AWS_S3_REGION_NAME: "eu-west-1"
+
+# Only these reach the storage: its master and gRPC ports take commands without a key.
+x-s3-client-networks: &s3-client-networks [default, storage]
 
 x-backend-healthcheck: &backend-healthcheck
   test: ["CMD", "curl", "-f", "http://localhost:8000/api/v1/healthchecks/db/"]
@@ -256,8 +259,6 @@ services:
     depends_on:
       redis:
         condition: service_healthy
-      minio:
-        condition: service_healthy
       tunnel-webhooks-backend:
         condition: service_healthy
 
@@ -354,6 +355,7 @@ services:
     image: ghcr.io/wirenboard/on-premise/wbc-backend:${VERSION}
     logging: *default-logging
     restart: always
+    networks: *s3-client-networks
     environment:
       <<: *backend-common-env
     volumes:
@@ -375,7 +377,7 @@ services:
     depends_on:
       redis:
         condition: service_healthy
-      minio:
+      seaweedfs:
         condition: service_healthy
       postgres:
         condition: service_healthy
@@ -387,6 +389,7 @@ services:
     image: ghcr.io/wirenboard/on-premise/wbc-backend:${VERSION}
     logging: *default-logging
     restart: always
+    networks: *s3-client-networks
     environment:
       <<: *backend-common-env
     healthcheck: *backend-healthcheck
@@ -404,6 +407,7 @@ services:
     image: ghcr.io/wirenboard/on-premise/wbc-agent-backend:${VERSION}
     logging: *default-logging
     restart: always
+    networks: *s3-client-networks
     environment:
       <<: *backend-common-env
     labels:
@@ -427,6 +431,7 @@ services:
     image: ghcr.io/wirenboard/on-premise/wbc-worker:${VERSION}
     logging: *default-logging
     restart: always
+    networks: *s3-client-networks
     environment:
       <<: *backend-common-env
       QUEUE: default_queue
@@ -442,6 +447,7 @@ services:
     image: ghcr.io/wirenboard/on-premise/wbc-worker:${VERSION}
     logging: *default-logging
     restart: always
+    networks: *s3-client-networks
     environment:
       <<: *backend-common-env
       QUEUE: metrics_queue
@@ -458,6 +464,7 @@ services:
     image: ghcr.io/wirenboard/on-premise/wbc-worker:${VERSION}
     logging: *default-logging
     restart: always
+    networks: *s3-client-networks
     environment:
       <<: *backend-common-env
       GRAFANA_DEFAULT_DASHBOARD_UPDATE_PARALLELISM: 12
@@ -475,6 +482,7 @@ services:
     image: ghcr.io/wirenboard/on-premise/wbc-worker:${VERSION}
     logging: *default-logging
     restart: always
+    networks: *s3-client-networks
     environment:
       <<: *backend-common-env
       QUEUE: email_queue
@@ -490,6 +498,7 @@ services:
     image: ghcr.io/wirenboard/on-premise/wbc-scheduler:${VERSION}
     logging: *default-logging
     restart: always
+    networks: *s3-client-networks
     environment:
       <<: *backend-common-env
       GRAFANA_DEFAULT_DASHBOARD_UPDATE_PARALLELISM: 12
@@ -552,43 +561,48 @@ services:
       timescale:
         condition: service_healthy
 
-  minio:
-    image: ghcr.io/wirenboard/on-premise/minio:RELEASE.2025-09-07T16-13-09Z
+  seaweedfs:
+    image: ghcr.io/wirenboard/on-premise/seaweedfs:4.53
     logging: *default-logging
     volumes:
-      - minioData:/data
+      - seaweedfsData:/data
     restart: always
+    networks: [storage]
     environment:
-      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-minio_login}
-      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-minio_pass}
-    command: server /data
+      AWS_ACCESS_KEY_ID: ${MINIO_ROOT_USER:-minio_login}
+      AWS_SECRET_ACCESS_KEY: ${MINIO_ROOT_PASSWORD:-minio_pass}
+    # Without signing keys the filer and volume HTTP APIs serve and take files for any container on the network.
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        export WEED_JWT_FILER_SIGNING_KEY="$$(head -c 32 /dev/urandom | base64)"
+        export WEED_JWT_FILER_SIGNING_READ_KEY="$$(head -c 32 /dev/urandom | base64)"
+        export WEED_JWT_SIGNING_KEY="$$(head -c 32 /dev/urandom | base64)"
+        export WEED_JWT_SIGNING_READ_KEY="$$(head -c 32 /dev/urandom | base64)"
+        exec /entrypoint.sh "$$@"
+      - --
+    command: >-
+      mini -dir=/data -bucket=media -webdav=false -admin.ui=false
+      -master.telemetry=false -s3.port.iceberg=0 -s3.port.lance=0
     healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:9000/minio/health/live"]
+      test: ["CMD", "curl", "-sf", "http://localhost:8333/healthz"]
       interval: 5s
       timeout: 3s
-      retries: 5
-
-  minio-client:
-    image: ghcr.io/wirenboard/on-premise/mc:RELEASE.2025-08-13T08-35-41Z
-    logging: *default-logging
-    entrypoint: >
-      /bin/sh -c "
-      mc alias set local http://minio:9000 ${MINIO_ROOT_USER:-minio_login} ${MINIO_ROOT_PASSWORD:-minio_pass};
-      /usr/bin/mc mb --quiet --ignore-existing local/media/;
-      /usr/bin/mc anonymous set public local/media/;
-      "
-    depends_on:
-      minio:
-        condition: service_healthy
+      start_period: 30s
+      retries: 12
 
 
 networks:
   default:
     name: ${DOCKER_NET_NAME:-wb_net}
+  storage:
+    name: ${DOCKER_NET_NAME:-wb_net}_storage
+    internal: true
 
 volumes:
   timescaleData: {}
   explainGuard: {}
   postgresData: {}
-  minioData: {}
+  seaweedfsData: {}
   clientsGrafanaData: {}

@@ -511,6 +511,7 @@ Run all commands from the repo root.
 | `make check-certs`       | Check certificate availability and validity                  |
 | `make generate-env`      | Generate missing tokens/secrets                              |
 | `make generate-jwt`      | Generate or update JWT keys                                  |
+| `make generate-s3-keys`  | Generate the file storage keys if `.env` has none            |
 | `make generate-tunnel-token`  | Generate token for SSH/HTTP tunnels                     |
 | `make generate-django-secret` | Generate Django SECRET_KEY                              |
 | `make run`               | Full launch cycle (generate-env, cert check, build and start containers) |

@@ -522,6 +522,7 @@ EMAIL_ENABLED=False
 | `make check-certs`        | Проверить наличие и валидность сертификатов                                    |
 | `make generate-env`       | Сгенерировать недостающие токены и секреты, заполнить переменные в `.env`      |
 | `make generate-jwt`       | Сгенерировать или обновить ключи для JWT                                       |
+| `make generate-s3-keys`   | Сгенерировать ключи хранилища файлов, если их нет в `.env`                     |
 | `make generate-tunnel-token`  | Сгенерировать токен для SSH и HTTP туннелей                                |
 | `make generate-django-secret` | Сгенерировать секретный ключ Django                                        |
 | `make run`                | Запустить полный цикл развертывания: generate-env, проверка сертификатов, запуск контейнеров |
