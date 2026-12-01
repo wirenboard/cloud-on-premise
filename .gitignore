@@ -13,6 +13,7 @@ tls/*.pem
 .env.bak-*
 
 .last-run-version
+.update-old-images
 
 # python bytecode from running the migration doctor locally
 __pycache__/
