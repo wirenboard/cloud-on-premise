@@ -41,6 +41,7 @@ jobs:
         shell: bash
         env:
           TARGET: ${{ inputs.TARGET }}
+          REGISTRY: ${{ inputs.REGISTRY }}
           INPUT_REF: ${{ inputs.REF }}
         run: |
           VERSION=$(cat VERSION | tr -d '\r' | xargs)
@@ -49,6 +50,9 @@ jobs:
           fi
           if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
             echo "Error: invalid version format, must be X.Y.Z"; exit 1
+          fi
+          if [[ "$TARGET" == "release" && "$REGISTRY" != "ghcr.io" ]]; then
+            echo "Error: release images are published and retagged only in ghcr.io, got REGISTRY=$REGISTRY"; exit 1
           fi
           REF="${INPUT_REF:-onprem-release/$VERSION}"
           if [[ "$TARGET" == "release" && "$REF" != "onprem-release/$VERSION" ]]; then
