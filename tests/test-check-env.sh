@@ -61,7 +61,7 @@ echo "METRICS_RETENTION_DAYS is refused before it reaches the metrics store"
 retention_refused() { # value -> 0 when check-env complains about it
     setup
     printf 'ABSOLUTE_SERVER=cloud.example.com\nEMAIL_ENABLED=True\nMETRICS_RETENTION_DAYS=%s\n' "$1" > .env
-    printf '%s' "$(make check-env 2>&1 || true)" | grep -q "METRICS_RETENTION_DAYS"
+    grep -q "METRICS_RETENTION_DAYS" <<< "$(make check-env 2>&1 || true)"
 }
 for v in 1 30 3650; do
     check "$v is accepted" "$(! retention_refused "$v"; echo $?)"
@@ -73,7 +73,7 @@ done
 check "a whitespace-only value counts as absent" "$(! retention_refused ' '; echo $?)"
 setup
 printf 'ABSOLUTE_SERVER=cloud.example.com\nEMAIL_ENABLED=True\n' > .env
-printf '%s' "$(make check-env 2>&1 || true)" | grep -q "METRICS_RETENTION_DAYS"
+grep -q "METRICS_RETENTION_DAYS" <<< "$(make check-env 2>&1 || true)"
 check "absent means the default, not an error" "$([ $? -ne 0 ]; echo $?)"
 
 echo
@@ -81,7 +81,7 @@ echo "web console timeouts are whole numbers, or webssh does not start"
 timeout_refused() { # variable, value -> 0 when check-env complains about it
     setup
     printf 'ABSOLUTE_SERVER=cloud.example.com\nEMAIL_ENABLED=True\n%s=%s\n' "$1" "$2" > .env
-    printf '%s' "$(make check-env 2>&1 || true)" | grep -q "$1 must be a whole number"
+    grep -q "$1 must be a whole number" <<< "$(make check-env 2>&1 || true)"
 }
 for var in WS_RESUME_GRACE SFTP_TIMEOUT DELETE_TIMEOUT; do
     for v in 600 '"600"' "'600'" '600 # ten minutes'; do
@@ -96,7 +96,7 @@ done
 ping_refused() { # value -> 0 when check-env complains about WS_RESUME_BUSY_PING_TIMEOUT
     setup
     printf 'ABSOLUTE_SERVER=cloud.example.com\nEMAIL_ENABLED=True\nWS_RESUME_BUSY_PING_TIMEOUT=%s\n' "$1" > .env
-    printf '%s' "$(make check-env 2>&1 || true)" | grep -q "WS_RESUME_BUSY_PING_TIMEOUT must be"
+    grep -q "WS_RESUME_BUSY_PING_TIMEOUT must be" <<< "$(make check-env 2>&1 || true)"
 }
 for v in 3 1.5; do
     check "WS_RESUME_BUSY_PING_TIMEOUT=$v, a float in webssh, is accepted" "$(! ping_refused "$v"; echo $?)"
