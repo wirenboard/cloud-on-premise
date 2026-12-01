@@ -103,6 +103,9 @@ echo
 echo "outbound proxy"
 render ''
 check "no proxy configured — HTTPS_PROXY is empty" "$(holds "env('backend').get('HTTPS_PROXY') == '' and env('worker').get('HTTPS_PROXY') == ''")"
+check "and NO_PROXY holds the internal names alone, with no trailing comma" "$(holds "env('backend')['NO_PROXY'].endswith(',webssh')")"
+check "an unset NO_PROXY draws no compose warning" \
+    "$(cd "$WORK/case" && env -i PATH="$PATH" HOME="$HOME" docker compose config -q 2>&1 | grep -q NO_PROXY && echo 1 || echo 0)"
 render 'HTTPS_PROXY=http://proxy.corp:3128
 NO_PROXY=.corp.local'
 check "backend and worker go through the proxy" \
