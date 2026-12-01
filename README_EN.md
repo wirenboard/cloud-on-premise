@@ -597,6 +597,14 @@ To roll back, restore the whole server snapshot or, for a copy of the volumes:
 `docker compose down --remove-orphans && rm -f .last-run-version`, restore the volumes,
 `git checkout v2.0.1 && make run`.
 
+**From 2.0.1 to 2.1.0.**
+
+- The MinIO file storage is replaced with SeaweedFS with no data carried over: request diagnostic archives again and remove the old volume by hand — `docker volume rm <project>_minioData`. SeaweedFS runs on a separate docker network `<DOCKER_NET_NAME>_storage`: if the subnet of the main network is set in `docker-compose.override.yml`, set the subnet of this network there too.
+- The map key, the invitation email texts and the branding move from `.env` to the admin panel and are changed there afterwards. Set a map key given only to the frontend through `docker-compose.override.yml` in the admin panel (Settings → Maps).
+- Every user signs in once more; controller web interface and SSH tabs opened through a tunnel need a reload.
+- Backend images are built on Debian 13: if emails stop going out with an SSL error, the mail server uses outdated encryption — update it or change `EMAIL_HOST`.
+- Grafana accounts broken by an email change are fixed with `docker compose exec -w /src backend uv run --no-dev ./manage.py fix_grafana_logins --apply`.
+
 ---
 
 ## ⬆️ Upgrading from 1.x to 2.0

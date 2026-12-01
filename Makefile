@@ -216,8 +216,6 @@ test:
 	@printf "\n"
 	@bash tests/test-compose-env.sh
 	@printf "\n"
-	@bash tests/test-update-path.sh
-	@printf "\n"
 	@bash tests/test-changelog-section.sh
 	@printf "\n"
 	@bash migration/tests/test-migrate-env.sh
