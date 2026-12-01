@@ -21,7 +21,7 @@ mkdir -p "$FAKE"
 cat > "$FAKE/docker" <<'SH'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >> "$CALLS"
-if [ -n "${FAKE_FAIL:-}" ]; then case "$*" in *"$FAKE_FAIL"*) exit 1 ;; esac; fi
+if [ -n "${FAKE_FAIL:-}" ]; then case "$*" in *"$FAKE_FAIL"*) : > "$CALLS.up-failed"; exit 1 ;; esac; fi
 case "$*" in
     *"exec -T postgres psql"*) cat > /dev/null
         if [ -e "$CALLS.pulled" ]; then printf '%b' "${FAKE_PSQL_AFTER_PULL-${FAKE_PSQL:-}}"
@@ -30,6 +30,7 @@ case "$*" in
     *"inspect -f {{.Name}}"*) printf '%b' "${FAKE_CONTAINERS:-/backend running 0 0\n}" ;;
     inspect*) echo "${FAKE_BACKEND_STATE:-running healthy 0}" ;;
     *"compose config --images"*) printf '%s\n' ${FAKE_NEW_IMAGES:-} ;;
+    *"compose ps -q backend"*) [ -e "$CALLS.up-failed" ] && [ -z "${FAKE_BACKEND_UP:-}" ] || echo backend-id ;;
     *"compose ps -a"*) printf '%s\n' ${FAKE_IMAGES:-} ;;
     *"compose ps"*) printf '%s\n' ${FAKE_RUNNING-${FAKE_IMAGES:-}} ;;
     *"compose config"*) printf 'name: onprem\nservices:\n  postgres:\n    image: postgres:17-alpine\n    volumes:\n      - source: %s\n        target: /var/lib/postgresql/data\n        type: %s\n  timescale:\n    volumes:\n      - source: timescaleData\n        target: /var/lib/postgresql/data\n        type: volume\nvolumes:\n  postgresData:\n    name: %s\n  timescaleData:\n    name: onprem_timescaleData\n' \
@@ -73,7 +74,7 @@ setup() { # VERSION of the files
     printf '%s\n' "$1" > "$WORK/case/VERSION"
     printf 'ABSOLUTE_SERVER=cloud.example.com\nEMAIL_ENABLED=False\n' > "$WORK/case/.env"
     cp "$WORK/case/.env" "$WORK/env.before"
-    : > "$CALLS"; rm -f "$CALLS.pulled"
+    : > "$CALLS"; rm -f "$CALLS.pulled" "$CALLS.up-failed"
     cd "$WORK/case" || exit 1
 }
 
@@ -303,6 +304,10 @@ check "goes on when the Grafana cleanup fails" "$rc"
 check "and tells how to run it later" "$(printf '%s' "$out" | grep -q 'delete_duplicate_grafana_orgs \[--apply\]'; echo $?)"
 
 setup 2.1.0
+out="$(FAKE_IMAGES="$(img 2.0.1)" FAKE_FAIL='up -d --build' FAKE_BACKEND_UP=1 update)"; rc=$?
+check "an up that gives up on services waiting for a migrating backend waits for it, then starts them" \
+    "$([ $rc -eq 0 ] && in_order 'up -d --build' 'inspect' 'compose up -d --remove-orphans' 'make check-metrics-schema'; echo $?)"
+setup 2.1.0
 out="$(FAKE_IMAGES="$(img 2.0.1)" FAKE_FAIL='up -d --build' update)"; rc=$?
 check "a failed start fails the update" "$([ $rc -ne 0 ] && echo 0 || echo 1)"
 check "and names the dump to roll back to" "$(printf '%s' "$out" | grep -q 'backups/pg-update-2.0.1-20261126-120000.sql.gz'; echo $?)"
@@ -327,11 +332,15 @@ setup 2.1.0
 out="$(FAKE_IMAGES="$(img 2.0.1)" FAKE_CONTAINERS='/backend running 0 0\n/frontend restarting 3 1\n/worker running 2 0\n/branding-init exited 0 0\n' update)"; rc=$?
 check "a service crashing next to a healthy backend fails the update" "$([ $rc -ne 0 ] && echo 0 || echo 1)"
 check "and names the crashing ones, not the finished one-shot" \
-    "$(printf '%s' "$out" | grep -q 'these containers crash: frontend worker\.' && ! printf '%s' "$out" | grep -q 'branding-init'; echo $?)"
+    "$(printf '%s' "$out" | grep -q 'unhealthy or crash: frontend worker\.' && ! printf '%s' "$out" | grep -q 'branding-init'; echo $?)"
 check "with no success line" "$(printf '%s' "$out" | grep -q 'The cloud runs' && echo 1 || echo 0)"
 setup 2.1.0
 out="$(FAKE_IMAGES="$(img 2.0.1)" FAKE_CONTAINERS='/backend running 0 0\n/timescale-init exited 0 1\n' update)"; rc=$?
 check "a one-shot that failed fails the update" "$([ $rc -ne 0 ] && printf '%s' "$out" | grep -q 'crash: timescale-init'; echo $?)"
+setup 2.1.0
+out="$(FAKE_IMAGES="$(img 2.0.1)" FAKE_CONTAINERS='/backend running 0 0 healthy\n/frontend running 0 0 unhealthy\n/worker created 0 0\n' update)"; rc=$?
+check "an unhealthy service or one left created fails the update" \
+    "$([ $rc -ne 0 ] && printf '%s' "$out" | grep -q 'crash: frontend worker'; echo $?)"
 setup 2.1.0
 out="$(FAKE_IMAGES="$(img 2.0.1)" FAKE_CONTAINERS='/backend running 0 0\n/timescale-init exited 0 0\n' update)"; rc=$?
 check "finished one-shots and running services pass" "$rc"
@@ -346,6 +355,12 @@ check "and keeps the images the new version still lists" \
 setup 2.1.0
 out="$(FAKE_IMAGES="$(img 2.0.1)" FAKE_NEW_IMAGES="$(img 2.1.0)" FAKE_BACKEND_STATE='running starting 2' update)"; rc=$?
 check "a failed update keeps them for a rollback" "$([ $rc -ne 0 ] && ! grep -q 'rmi' "$CALLS"; echo $?)"
+setup 2.1.0
+FAKE_IMAGES="$(img 2.0.1)" FAKE_NEW_IMAGES="$(img 2.1.0)" BACKEND_WAIT=1 FAKE_BACKEND_STATE='running starting 0' update >/dev/null
+: > "$CALLS"
+out="$(FAKE_IMAGES="$(img 2.1.0)" FAKE_NEW_IMAGES="$(img 2.1.0)" update)"; rc=$?
+check "a rerun that finishes a failed update removes the images of the version before it" \
+    "$([ $rc -eq 0 ] && grep 'rmi' "$CALLS" | grep -q 'wbc-backend:2.0.1' && [ ! -e .update-old-images ]; echo $?)"
 setup 2.1.0
 out="$(FAKE_IMAGES="$(img 2.0.1)" FAKE_NEW_IMAGES="$(img 2.1.0)" FAKE_FAIL='rmi' update)"; rc=$?
 check "an image that cannot be removed does not fail the update" "$rc"
