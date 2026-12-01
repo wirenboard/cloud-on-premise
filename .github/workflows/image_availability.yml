@@ -36,23 +36,3 @@ jobs:
           [[ -z "${EXTRA_IMAGE:-}" ]] || args+=("$EXTRA_IMAGE")
           python3 .github/scripts/registry_check.py pullable "${args[@]}"
 
-  notify_failure:
-    needs: pullable
-    if: failure() && github.event_name == 'schedule'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    permissions: {}
-    steps:
-      - name: Send Telegram notify
-        env:
-          TG_BOT_TOKEN: ${{ secrets.TG_BOT_TOKEN }}
-          TG_CHAT_ID: ${{ secrets.TG_CLOUD_DEBUG_CHAT_ID }}
-          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-        run: |
-          TEXT="⚠️ Не все образы on-premise из docker-compose.yml скачиваются анонимно: заказчик не сможет обновиться.
-          $RUN_URL"
-          curl --fail --silent --show-error --max-time 30 --output /dev/null \
-            --data-urlencode "chat_id=$TG_CHAT_ID" \
-            --data-urlencode "text=$TEXT" \
-            --data disable_web_page_preview=true \
-            "https://api.telegram.org/bot$TG_BOT_TOKEN/sendMessage"
