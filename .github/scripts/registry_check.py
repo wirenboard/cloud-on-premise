@@ -108,7 +108,8 @@ class Registry:
         except urllib.error.HTTPError as error:
             if error.code in (301, 302, 303, 307, 308):
                 # Blob storage redirects reject the registry token, so follow them without it.
-                with urllib.request.urlopen(error.headers["Location"], timeout=TIMEOUT) as response:
+                redirect = urllib.request.Request(error.headers["Location"], method=method)
+                with urllib.request.urlopen(redirect, timeout=TIMEOUT) as response:
                     return response.read()
             raise
 
@@ -124,10 +125,19 @@ class Registry:
     def manifest(self, reference, method="GET"):
         return self.request(method, f"{self.base}/manifests/{reference}", MANIFEST_TYPES)
 
-    def labels(self, tag):
+    def platform_manifest(self, tag):
         manifest = json.loads(self.manifest(tag))
         if "manifests" in manifest:
             manifest = json.loads(self.manifest(pick_platform(manifest)))
+        return manifest
+
+    def pullable(self, tag):
+        manifest = self.platform_manifest(tag)
+        for blob in [manifest["config"], *manifest["layers"]]:
+            self.request("HEAD", f"{self.base}/blobs/{blob['digest']}")
+
+    def labels(self, tag):
+        manifest = self.platform_manifest(tag)
         config = json.loads(self.request("GET", f"{self.base}/blobs/{manifest['config']['digest']}"))
         return config.get("config", {}).get("Labels")
 
@@ -143,7 +153,7 @@ def check_pullable(images):
     for image in images:
         registry, path, tag = parse_reference(image)
         try:
-            Registry(registry, path).manifest(tag, method="HEAD")
+            Registry(registry, path).pullable(tag)
             rows.append((image, "ok"))
         except Exception as error:
             rows.append((image, f"NOT PULLABLE: {describe(error)}"))
