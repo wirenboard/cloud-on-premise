@@ -147,7 +147,10 @@ failed() {
     exit 1
 }
 
-old_images="$(compose ps -a --format '{{.Image}}' | LC_ALL=C sort -u)" || old_images=""
+# Kept on disk until a run succeeds: a failed run would otherwise lose the images to remove.
+OLD_IMAGES=".update-old-images"
+{ compose ps -a --format '{{.Image}}' || true; cat "$OLD_IMAGES" 2>/dev/null || true; } |
+    LC_ALL=C sort -u > "$OLD_IMAGES.new" && mv -f "$OLD_IMAGES.new" "$OLD_IMAGES" || true
 compose down --remove-orphans || failed "the old containers did not stop"
 docker image prune -f || true
 
@@ -166,10 +169,13 @@ if [ "$one_time" = 1 ]; then
     fi
 fi
 
-# None of the new containers runs, so 'make update' would find no cloud to switch.
-compose up -d --build --remove-orphans || failed "the containers of $VERSION did not start" "start them with 'make run'"
-# The backend migrates before it serves, and its healthcheck turns unhealthy while a long
-# migration still runs, which `up --wait` takes for a failure: only a restart is one.
+# `up` gives up on the services that wait for a healthy backend while a long migration
+# keeps it unhealthy; they are started again once it is healthy. Only a restart is a failure.
+up_failed=0
+compose up -d --build --remove-orphans || up_failed=1
+# With no backend running, 'make update' would find no cloud to switch.
+[ "$up_failed" = 0 ] || [ -n "$(compose ps -q backend 2>/dev/null)" ] ||
+    failed "the containers of $VERSION did not start" "start them with 'make run'"
 say "------ Waiting for the backend to migrate the database and start ------" "$NC"
 backend_up() {
     local end=$((SECONDS + BACKEND_WAIT)) state
@@ -191,19 +197,22 @@ backend_up || case $? in
        exit 1 ;;
     *) failed "the backend of $VERSION restarted instead of starting (see 'docker compose logs backend')" ;;
 esac
+[ "$up_failed" = 0 ] || compose up -d --remove-orphans ||
+    failed "the services of $VERSION that wait for the backend did not start"
 record_run "$VERSION"
 
 # Services that wait for a healthy backend start after it; a crash shows as a restart.
 say "------ Checking that the other services stay up ------" "$NC"
 sleep "$SERVICES_SETTLE"
 read -ra ids <<< "$(compose ps -aq | tr '\n' ' ')"
-broken="$(docker inspect -f '{{.Name}} {{.State.Status}} {{.RestartCount}} {{.State.ExitCode}}' "${ids[@]}" |
-    awk '$2 == "restarting" || $2 == "dead" || $3 > 0 || ($2 == "exited" && $4 != 0) { sub("^/", "", $1); print $1 }')" ||
+broken="$(docker inspect -f '{{.Name}} {{.State.Status}} {{.RestartCount}} {{.State.ExitCode}} {{if .State.Health}}{{.State.Health.Status}}{{end}}' "${ids[@]}" |
+    awk '$2 ~ /^(restarting|dead|created|paused)$/ || $3 > 0 || ($2 == "exited" && $4 != 0) || $5 == "unhealthy" { sub("^/", "", $1); print $1 }')" ||
     failed "could not read the state of the containers"
-[ -z "$broken" ] || failed "the backend is up, but these containers crash: ${broken//$'\n'/ }"
+[ -z "$broken" ] || failed "the backend is up, but these containers are unhealthy or crash: ${broken//$'\n'/ }"
 "$MAKE" check-metrics-schema
-# The images of the version it updated from; one another container still uses stays.
+# The images of the version it updated from; rmi refuses one another container still uses.
 new_images="$(compose config --images | LC_ALL=C sort -u)" &&
-    LC_ALL=C comm -23 <(printf '%s\n' "$old_images") <(printf '%s\n' "$new_images") | grep . |
-    xargs docker rmi >/dev/null 2>&1 || true
+    { LC_ALL=C comm -23 "$OLD_IMAGES" <(printf '%s\n' "$new_images") | grep . |
+        xargs docker rmi >/dev/null 2>&1 || true; } &&
+    rm -f "$OLD_IMAGES"
 say "The cloud runs $VERSION." "$GREEN"
