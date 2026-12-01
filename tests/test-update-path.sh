@@ -16,7 +16,7 @@ FAKE="$WORK/bin"
 mkdir -p "$FAKE"
 # config mounts the database from $FAKE_PG_BIND when set (folded at a space, as compose does), else from volume $FAKE_PG_VOLUME.
 # ps -a: $FAKE_IMAGES, other ps: $FAKE_RUNNING (default $FAKE_IMAGES), volumes: $FAKE_VOLUMES; $FAKE_FAIL fails.
-# inspect of all containers answers $FAKE_CONTAINERS (name status restarts exit code).
+# config --images: $FAKE_NEW_IMAGES. inspect of all containers answers $FAKE_CONTAINERS (name status restarts exit code).
 # psql answers $FAKE_PSQL, and $FAKE_PSQL_AFTER_PULL once the images are pulled.
 cat > "$FAKE/docker" <<'SH'
 #!/usr/bin/env bash
@@ -29,6 +29,7 @@ case "$*" in
     *"compose pull"*) : > "$CALLS.pulled" ;;
     *"inspect -f {{.Name}}"*) printf '%b' "${FAKE_CONTAINERS:-/backend running 0 0\n}" ;;
     inspect*) echo "${FAKE_BACKEND_STATE:-running healthy 0}" ;;
+    *"compose config --images"*) printf '%s\n' ${FAKE_NEW_IMAGES:-} ;;
     *"compose ps -a"*) printf '%s\n' ${FAKE_IMAGES:-} ;;
     *"compose ps"*) printf '%s\n' ${FAKE_RUNNING-${FAKE_IMAGES:-}} ;;
     *"compose config"*) printf 'name: onprem\nservices:\n  postgres:\n    image: postgres:17-alpine\n    volumes:\n      - source: %s\n        target: /var/lib/postgresql/data\n        type: %s\n  timescale:\n    volumes:\n      - source: timescaleData\n        target: /var/lib/postgresql/data\n        type: volume\nvolumes:\n  postgresData:\n    name: %s\n  timescaleData:\n    name: onprem_timescaleData\n' \
@@ -334,6 +335,20 @@ check "a one-shot that failed fails the update" "$([ $rc -ne 0 ] && printf '%s' 
 setup 2.1.0
 out="$(FAKE_IMAGES="$(img 2.0.1)" FAKE_CONTAINERS='/backend running 0 0\n/timescale-init exited 0 0\n' update)"; rc=$?
 check "finished one-shots and running services pass" "$rc"
+
+setup 2.1.0
+out="$(FAKE_IMAGES="$(img 2.0.1) redis:7.4.12" FAKE_NEW_IMAGES="$(img 2.1.0) redis:7.4.12" update)"; rc=$?
+check "removes the images of the version it updated from once the new one runs" \
+    "$([ $rc -eq 0 ] && in_order 'make check-metrics-schema' 'rmi .*wbc-backend:2.0.1' &&
+       grep 'rmi' "$CALLS" | grep -q 'wbc-frontend:2.0.1'; echo $?)"
+check "and keeps the images the new version still lists" \
+    "$(grep 'rmi' "$CALLS" | grep -Eq 'redis|:2\.1\.0' && echo 1 || echo 0)"
+setup 2.1.0
+out="$(FAKE_IMAGES="$(img 2.0.1)" FAKE_NEW_IMAGES="$(img 2.1.0)" FAKE_BACKEND_STATE='running starting 2' update)"; rc=$?
+check "a failed update keeps them for a rollback" "$([ $rc -ne 0 ] && ! grep -q 'rmi' "$CALLS"; echo $?)"
+setup 2.1.0
+out="$(FAKE_IMAGES="$(img 2.0.1)" FAKE_NEW_IMAGES="$(img 2.1.0)" FAKE_FAIL='rmi' update)"; rc=$?
+check "an image that cannot be removed does not fail the update" "$rc"
 
 setup 2.1.0
 out="$(FAKE_IMAGES="$(img 2.0.1)" FAKE_FAIL='prune' update)"; rc=$?
