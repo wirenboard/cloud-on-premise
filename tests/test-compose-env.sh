@@ -166,6 +166,8 @@ check "the archives live on the named volume" \
 eval "$(grep '^DATA_SERVICES_RE=' "$ROOT/migration/upgrade.sh")"
 check "upgrade.sh keeps seaweedfs up as data, not as the application" \
     "$([[ seaweedfs =~ $DATA_SERVICES_RE ]] && ! [[ backend =~ $DATA_SERVICES_RE ]]; echo $?)"
+check "the release assets carry upgrade/, which make update reads" \
+    "$(grep -qx '            upgrade/\*\*' "$ROOT/.github/workflows/make_release.yml"; echo $?)"
 check "make restart removes the containers of services the files no longer list (2.0.x MinIO)" \
     "$(awk '/^restart:/{f=1; next} f && /^[a-z]/{exit} f' "$ROOT/Makefile" | grep -q 'docker compose down --remove-orphans'; echo $?)"
 

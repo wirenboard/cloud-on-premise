@@ -109,8 +109,8 @@ help:
 	@printf "  run-no-cert-check        Launch without checking TLS certificates (not recommended)\n"
 	@printf "  stop                     Stop containers without removing them\n"
 	@printf "  restart                  Restart containers (with cert check)\n"
-	@printf "  update                   Update images, rebuild and start\n"
-	@printf "  upgrade                  1.x -> 2.x upgrade: checks, then backup, stop, migrate, start\n"
+	@printf "  update                   Update the running cloud to the latest release: git pull, checks, images, backup\n"
+	@printf "  upgrade                  1.x -> 2.0.1 upgrade, run from the v2.0.1 files (README, 1.x)\n"
 	@printf "  fix-users                Run migration_doctor (MODE=scan|auto|resolve|dump|apply)\n"
 	@printf "  backup                   Back up PostgreSQL (+ InfluxDB if present) into ./backups\n"
 	@printf "  reload-certs             Apply a renewed TLS certificate (restarts Traefik only)\n"
@@ -158,8 +158,9 @@ check-not-1x:
 		printf "$(RED)ERROR: this installation is still on 1.x%s.$(NC)\n" "$${old_img:+ (running $$old_img)}$${old_env:+ ($$old_env)}"; \
 		printf "$(YELLOW)Starting %s here would migrate the database on image start, and that$(NC)\n" "$(VERSION)"; \
 		printf "$(YELLOW)migration aborts on a 1.x database: the cloud stops and no backup exists.$(NC)\n"; \
-		printf "$(YELLOW)Run 'make upgrade' instead — it backs up, repairs the accounts and$(NC)\n"; \
-		printf "$(YELLOW)migrates in the right order. Afterwards 'make update' works as usual.$(NC)\n"; \
+		printf "$(YELLOW)Upgrade to 2.0.1 with its 'make upgrade' first — it backs up, repairs the accounts$(NC)\n"; \
+		printf "$(YELLOW)and migrates in the right order — then update:$(NC)\n"; \
+		printf "$(YELLOW)  git fetch --tags && git checkout v2.0.1 && make upgrade && git checkout - && make update$(NC)\n"; \
 		exit 1; \
 	fi
 
@@ -519,17 +520,10 @@ run-no-cert-check:
 
 .PHONY: update
 update:
-	@printf "\n\n\033[1;37m%s\033[0m\n" "=====================[ UPDATING IMAGES AND RESTARTING CONTAINERS ]====================="
+	@printf "\n\n\033[1;37m%s\033[0m\n" "=====================[ UPDATING ]====================="
 	@$(call require_version)
 	@${MAKE} check-not-1x
-	@${MAKE} generate-env
-	@${MAKE} check-certs
-	@VERSION=$(VERSION) docker compose pull
-	@VERSION=$(VERSION) docker compose down
-	docker image prune -f
-	docker container prune -f
-	@VERSION=$(VERSION) docker compose up -d --build
-	@${MAKE} check-metrics-schema
+	@MAKE="$(MAKE)" bash ./scripts/update.sh
 
 .PHONY: stop
 stop:

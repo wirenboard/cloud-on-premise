@@ -530,7 +530,7 @@ Run all commands from the repo root.
 | `make run-no-cert-check` | Same without the TLS certificate check (not recommended)     |
 | `make stop`              | Stop containers without removing them                        |
 | `make restart`           | Restart containers (with the cert check)                     |
-| `make update`            | Stop containers, update images, rebuild and restart. It also prunes unused images and **every stopped container on the host** — mind that if the server is shared |
+| `make update`            | Update the running cloud to the latest release: `git pull`, checks, images, database dump, switch, see "Updating" |
 | `make reload-certs`      | Apply a renewed certificate: validate it and restart Traefik only |
 | `make update-geoip`      | Refresh the session geolocation database |
 | `make upgrade`           | 1.x → 2.x upgrade: checks while the cloud runs, then backup, stop, migrate, start |
@@ -543,8 +543,7 @@ Run all commands from the repo root.
 # First launch (environment initialization and container startup)
 make run
 
-# Update the project to the latest state: git pull fetches the new version, make update pulls its images
-git pull
+# Update the cloud to a new release: files, images, switch (see "Updating")
 make update
 
 # Validate environment variables
@@ -556,6 +555,50 @@ make help
 
 ---
 
+## ⬆️ Updating
+
+Update from the installation directory while the cloud is running:
+
+```bash
+make update
+```
+
+`make update` downloads the files of the new release itself (`git pull`) and goes on with them. If the clone
+is on a release tag (`git checkout vX.Y.Z`), there is no `git pull` and the cloud is updated to that tag. A directory
+without git (release files laid out by hand, e.g. with no access to GitHub) is updated to the files in it.
+
+> From 2.0.1 to 2.1.0, once: `git pull && make update` — the `make update` of 2.0.1 does not download files.
+
+While the cloud keeps running, `make update` checks that updating from this version is supported and runs the
+release's one-off checks (for 2.1.0, logins that differ only by letter case); if a check fails, nothing is
+changed. Then it completes `.env` (`make generate-env`), checks the certificates, pulls the images and dumps
+the main database into `backups/pg-update-<running version>-<time>.sql.gz` (the last three of each version are kept;
+the dumps of `make backup` are left alone). Only after that the cloud stops: `make update` removes the containers of the previous
+version, including services the new one no longer has, removes duplicate Grafana organisations and starts the
+new version. Along the way it removes untagged images left by earlier builds. Running `make update` again on the same version rebuilds the
+cloud without the one-off checks.
+
+While the server has containers of the previous version, `make run` and `make restart` on the new files
+refuse and point to `make update`: otherwise the new version would start without the checks and the backup.
+`make update` updates only a running cloud, so first start a cloud stopped by `make stop` as the previous
+version with its own files — `git checkout v2.0.1 && make run && git checkout -` — then run `make update`.
+The same goes when the containers are removed (the `make stop` of 2.0.1 ran `docker compose down`):
+`make run` compares the version of the files with the version of the last start and refuses without a record
+of it.
+
+**Which versions.** 2.1.0 is updated to from 2.0.1. Update a 2.0.0 installation to 2.0.1 first:
+`git checkout v2.0.1 && make update && git checkout - && make update`. Move a 1.x
+installation to 2.0.1 first with `make upgrade` of that release (the section below).
+
+**Rolling back.** The dump in `backups/` holds only the main database. The metrics database upgrades the
+TimescaleDB extension on the first start of 2.1.0, and 2.0.1 no longer starts on it. To be able to go back to
+2.0.1, take a snapshot of the server or a copy of the Docker volumes with the cloud stopped before the update.
+To roll back, restore the whole server snapshot or, for a copy of the volumes:
+`docker compose down --remove-orphans && rm -f .last-run-version`, restore the volumes,
+`git checkout v2.0.1 && make run`.
+
+---
+
 ## ⬆️ Upgrading from 1.x to 2.0
 
 Release **2.0** is incompatible with 1.x, but **no user data is deleted** — it is migrated in
@@ -563,14 +606,18 @@ place. The key change: **the email becomes the login** — it is mandatory, uniq
 the account name. The new schema requires this but does not repair the data itself, so the
 database has to be put in order before the migration — that is what `make upgrade` does.
 
-The upgrade runs as a single command:
+First the installation moves to 2.0.1 with that release's `make upgrade`, then it returns to the branch
+and is updated to the new version (see "Updating"):
 
 ```bash
-git pull
+git fetch --tags
+git checkout v2.0.1
 make upgrade
+git checkout -
+make update
 ```
 
-It runs its checks while the cloud keeps serving and changes nothing until all of them pass,
+`make upgrade` runs its checks while the cloud keeps serving and changes nothing until all of them pass,
 then asks for confirmation and only after that begins the downtime.
 
 > 📖 Migration conditions, resolving account conflicts, the expected downtime and the rollback

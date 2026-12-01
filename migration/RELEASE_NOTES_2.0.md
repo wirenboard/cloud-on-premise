@@ -134,11 +134,15 @@ Django — `EMAIL_HOST`, `EMAIL_PORT`, `EMAIL_HOST_USER`, `EMAIL_HOST_PASSWORD`,
 
 ## Как обновиться (1.x → 2.0)
 
-Всё делает одна команда. Цель `upgrade` появилась только в 2.0, на чекауте 1.x её нет:
+Миграцию делает `make upgrade` выпуска 2.0.1, на чекауте 1.x этой цели нет. Затем установка
+обновляется до последнего выпуска:
 
 ```bash
-git pull
+git fetch --tags
+git checkout v2.0.1
 make upgrade
+git checkout -
+make update
 ```
 
 Обойти её нельзя: пока установка остаётся на 1.x, `make run`, `make update` и
