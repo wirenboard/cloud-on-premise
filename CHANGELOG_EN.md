@@ -6,66 +6,46 @@ All notable changes to this project are documented in this file.
 
 ### Before the update
 
-- From 2.0.1, update once with `git pull && make update`; after that `make update` is enough: it downloads the release files and images itself, dumps the main database and only then switches the version; when the backend or another service of the new release does not come up, `make update` fails.
-- The dump does not cover the metrics database, and once TimescaleDB is upgraded 2.0.1 no longer starts on it. To be able to roll back, take a snapshot of the server or a copy of the volumes (README, "Updating").
+- From 2.0.1, update once with `git pull && make update`; after that `make update` is enough: it downloads the release files and images itself, dumps the main database and only then switches the version, and fails when the new release does not come up.
+- 1.x updates through 2.0.1 (README, "Upgrading from 1.x to 2.0"). If a repeated `make upgrade` of 2.0.1 stops at the free disk space check, free it with `docker image prune -a` (it removes every image no container uses).
+- The dump does not cover the metrics database, and once TimescaleDB is upgraded 2.0.1 no longer starts on it: to be able to roll back, take a snapshot of the server or a copy of the volumes (README, "Updating").
 - Logins that differ only by letter case stop the update before any change: rename or delete one login of each pair in the admin panel.
-- The file storage runs on a separate docker network `<DOCKER_NET_NAME>_storage`. If the subnet of the main network is set in `docker-compose.override.yml`, set the subnet of this network there too.
-- The `branding/` directory is handed to the `nobody` user on every start: put your files there with `sudo` or upload them in the admin panel.
-- A controller can be added only if the cloud server sends metrics to `on-premise-metrics.wirenboard.cloud`. A proxy to the internet is set with `HTTPS_PROXY` in `.env`.
-- Backend images are built on Debian 13. If emails stop going out with an SSL error, the mail server uses outdated encryption: update it or change `EMAIL_HOST`.
-- `make run` and `make restart` refuse while the server has containers of another version of the cloud; `make stop` no longer removes containers.
+- The file storage runs on a separate docker network `<DOCKER_NET_NAME>_storage`: if the subnet of the main network is set in `docker-compose.override.yml`, set the subnet of this network there too.
+- A controller can be added only if the cloud server sends metrics to `on-premise-metrics.wirenboard.cloud`; a proxy to the internet is set with `HTTPS_PROXY` in `.env`.
+- Backend images are built on Debian 13: if emails stop going out with an SSL error, the mail server uses outdated encryption — update it or change `EMAIL_HOST`.
 
 ### After the update
 
-- Every user signs in once more; controller web interface and SSH tabs opened through a tunnel need a reload.
-- The web interface works only at `https://${ABSOLUTE_SERVER}` and does not open in a frame on other sites.
-- Pending email change requests are deleted.
-- The map key `CARTO_API_KEY`, the invitation email texts and the branding move from `.env` to the admin panel once and are changed there afterwards. A key given only to the frontend through `docker-compose.override.yml` is not moved: set it in the admin panel (Settings → Maps).
-- The MinIO file storage is replaced with SeaweedFS, with no data carried over: request diagnostic archives again. Remove the old volume by hand: `docker volume rm <project>_minioData`.
-- If `MINIO_ROOT_USER` and `MINIO_ROOT_PASSWORD` are not set in `.env`, the update writes random keys there.
-- Excess Grafana organisations are removed during the update. Grafana accounts broken by an email change are fixed with `docker compose exec -w /src backend uv run --no-dev ./manage.py fix_grafana_logins --apply`.
+- Every user signs in once more; controller web interface and SSH tabs opened through a tunnel need a reload. The web interface works only at `https://${ABSOLUTE_SERVER}` and does not open in a frame on other sites.
+- The map key `CARTO_API_KEY`, the invitation email texts and the branding move from `.env` to the admin panel once and are changed there afterwards; a key given only to the frontend through `docker-compose.override.yml` is set in the admin panel (Settings → Maps). The `branding/` directory is handed to the `nobody` user on every start: put your files there with `sudo` or upload them in the admin panel.
+- The MinIO file storage is replaced with SeaweedFS, with no data carried over: request diagnostic archives again and remove the old volume by hand (`docker volume rm <project>_minioData`). If `MINIO_ROOT_USER` and `MINIO_ROOT_PASSWORD` are not set in `.env`, the update writes random keys there.
+- Excess Grafana organisations and pending email change requests are removed during the update. Grafana accounts broken by an email change are fixed with `docker compose exec -w /src backend uv run --no-dev ./manage.py fix_grafana_logins --apply`.
 
 ### Security
 
 - Updated Traefik 3.7.16, Grafana 12.4.14, Redis 7.4.12, PostgreSQL 17.11 and TimescaleDB 2.30.2 in the metrics database, Django 5.2 LTS and dependencies; images are rebuilt without the vulnerable brotli library.
 - A Grafana user can no longer run code on the metrics database server or learn other organisations' data through query errors, database statistics and EXPLAIN.
-- An agent can no longer pose as another controller by forging a header. The Grafana password reset and its `/metrics` are closed from outside.
-- A controller page opened through a tunnel can no longer send requests to the cloud API as the visitor.
-- A tunnel access key works only on the address of its own tunnel.
-- Guessing a password or a 2FA code locks the sign-in and emails the owner (2FA limits — `TOTP_*`). Admin sign-in with 2FA always asks for the code, password changes are rate-limited.
-- Changing the email requires the password and notifies the old address; a password or email change ends all sessions.
-- Accepting an invitation no longer signs in to an existing account without the password and 2FA.
-- A user removed from an organisation or deactivated loses the controller web interface and SSH opened through a tunnel at once.
-- A serial number no longer tells whether someone else's controller exists in the cloud. Diagnostic archives are no longer in a public bucket. CSV export escapes formulas.
-- Admin session and CSRF cookies are sent only over HTTPS.
+- Tunnels: an agent can no longer pose as another controller, a controller page can no longer call the cloud API as the visitor, an access key works only on the address of its own tunnel, and a user removed from an organisation or deactivated loses access at once. The Grafana password reset and its `/metrics` are closed from outside.
+- Accounts: guessing a password or a 2FA code locks the sign-in and emails the owner (limits — `TOTP_*`), admin sign-in with 2FA always asks for the code, password changes are rate-limited, an email change requires the password and notifies the old address, a password or email change ends all sessions, and accepting an invitation no longer signs in to an existing account without the password and 2FA. Admin session and CSRF cookies are sent only over HTTPS.
+- A serial number no longer tells whether someone else's controller exists in the cloud; diagnostic archives are no longer in a public bucket; CSV export escapes formulas.
 
 ### Fixed
 
-- The controller web interface through a tunnel threw the user back to sign-in because of a foreign cookie on the parent domain (for example, Yandex Metrica).
-- A tunnel did not recover after the cloud dropped its connection.
-- The "500 Server error" screen during a backend restart stayed until the page was reloaded.
-- A member of an organisation with required 2FA and no 2FA enabled could not leave the organisation.
-- A double click sent several invitations.
-- Telegraf lost a batch of metrics because of an extra tag or a NUL character.
-- Metrics of a controller with an agent older than 1.8.1 disappeared for about three hours after the MQTT broker on it restarted.
+- A tunnel did not recover after the cloud dropped its connection, and the controller web interface through a tunnel threw the user back to sign-in because of a foreign cookie on the parent domain (for example, Yandex Metrica).
+- Metrics were lost: Telegraf dropped a batch because of an extra tag or a NUL character, and controllers with an agent older than 1.8.1 lost them for about three hours after the MQTT broker on them restarted.
 - The admin panel could not save an organisation with about 480 or more controllers.
 - Controller services stayed after the controller was deleted from the cloud, and the organisation that added it next saw someone else's services. The leftover services are removed during the update.
-- Search in the controller list broke on special characters.
 - The web console did not download or upload files with Cyrillic names.
-- The backend log was flooded with tracebacks about the license service and GeoIP warnings.
-- Emails called the product Wiren Board Cloud instead of the name set in the admin panel.
-- The onboarding steps were not translated when the language changed.
 - `make update` removed all stopped containers on the server, those of other projects included.
+- Minor issues: the "500 Server error" screen after a backend restart stayed until the page was reloaded, a member of an organisation with required 2FA and no 2FA enabled could not leave it, a double click sent several invitations, controller search broke on special characters, emails called the product Wiren Board Cloud instead of the name set in the admin panel, the onboarding steps were not translated, and the backend log was flooded with license service tracebacks and GeoIP warnings.
 
 ### Changed
 
-- Logo, icons, the CARTO map key and interface languages are set in the admin panel. The name and colour from the admin panel apply to the web console too.
-- Interface fonts are bundled, Google Fonts is not needed. Address search does not send the Wiren Board email to the OpenStreetMap service.
-- The controller export holds up to 5000 rows and the agent's last contact time.
-- A tunnel opening error names the cause.
-- Password reset and 2FA emails come in the user's language.
-- The web console terminal returns to the same session after a connection drop.
-- The web console and tunnels see the user's real IP address, not the proxy's.
+- Logo, icons, the CARTO map key and interface languages are set in the admin panel; the name and colour from the admin panel apply to the web console too.
+- `make run` and `make restart` refuse while the server has containers of another version of the cloud; `make stop` no longer removes containers; `make update` removes the previous version's images once the new one runs.
+- The web console terminal returns to the same session after a connection drop; the web console and tunnels see the user's real IP address, not the proxy's; a tunnel opening error names the cause.
+- Interface fonts are bundled, Google Fonts is not needed; address search does not send the Wiren Board email to the OpenStreetMap service.
+- Password reset and 2FA emails come in the user's language; the controller export holds up to 5000 rows and the agent's last contact time.
 
 ### Added
 
