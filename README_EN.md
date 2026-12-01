@@ -528,7 +528,7 @@ Run all commands from the repo root.
 | `make generate-django-secret` | Generate Django SECRET_KEY                              |
 | `make run`               | Full launch cycle (generate-env, cert check, build and start containers) |
 | `make run-no-cert-check` | Same without the TLS certificate check (not recommended)     |
-| `make stop`              | Stop containers                                              |
+| `make stop`              | Stop containers without removing them                        |
 | `make restart`           | Restart containers (with the cert check)                     |
 | `make update`            | Stop containers, update images, rebuild and restart. It also prunes unused images and **every stopped container on the host** — mind that if the server is shared |
 | `make reload-certs`      | Apply a renewed certificate: validate it and restart Traefik only |

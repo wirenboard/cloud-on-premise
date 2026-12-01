@@ -107,7 +107,7 @@ help:
 	@printf "  generate-env             Generate all secrets and variables (non-destructive)\n"
 	@printf "  run                      Full project launch: generate-env, check-certs, start containers\n"
 	@printf "  run-no-cert-check        Launch without checking TLS certificates (not recommended)\n"
-	@printf "  stop                     Stop containers\n"
+	@printf "  stop                     Stop containers without removing them\n"
 	@printf "  restart                  Restart containers (with cert check)\n"
 	@printf "  update                   Update images, rebuild and start\n"
 	@printf "  upgrade                  1.x -> 2.x upgrade: checks, then backup, stop, migrate, start\n"
@@ -164,6 +164,46 @@ check-not-1x:
 	fi
 
 #------------------------------------------------------------------------------
+# [ VERSION GUARD ] -----------------------------------------------------------
+
+RUN_RECORD := $(shell bash scripts/env.sh record)
+
+define record_run
+	bash scripts/env.sh record-run "$(VERSION)"
+endef
+
+# After `git pull` the files are newer than the running stack; starting them here
+# would migrate the database with no backup to roll back to.
+.PHONY: check-running-version
+check-running-version:
+	@running="$$(VERSION=$(VERSION) bash scripts/env.sh versions -a)"; \
+	if [ -n "$$running" ] && [ "$$running" != "$(VERSION)" ]; then \
+		printf "$(RED)ERROR: the running stack is %s, the files are %s.$(NC)\n" "$$running" "$(VERSION)"; \
+		if [ -z "$$(VERSION=$(VERSION) docker compose ps -q --status running 2>/dev/null)" ]; then \
+			printf "$(YELLOW)The stack is stopped: start it with its own files, return to these and update:$(NC)\n"; \
+			printf "$(YELLOW)  git checkout v%s && make run && git checkout - && make update$(NC)\n" "$${running%%-*}"; \
+		else \
+			printf "$(YELLOW)Run 'make update': it checks the release conditions, backs up the database and switches.$(NC)\n"; \
+		fi; \
+		exit 1; \
+	fi; \
+	[ -z "$$running" ] || exit 0; \
+	data="$$(VERSION=$(VERSION) bash scripts/env.sh pg-data)"; \
+	[ -n "$$data" ] || exit 0; \
+	last="$$(tr -d '[:space:]' 2>/dev/null < $(RUN_RECORD))"; \
+	if [ "$$last" != "$(VERSION)" ]; then \
+		printf "$(RED)ERROR: the database of %s is here (%s) with no containers, the files are %s.$(NC)\n" "$${last:-an unrecorded version}" "$$data" "$(VERSION)"; \
+		printf "$(YELLOW)Starting %s on it would migrate the database with no backup to roll back to.$(NC)\n" "$(VERSION)"; \
+		printf "$(YELLOW)Start the version that ran last with its own files, return to these and update:$(NC)\n"; \
+		if [ -n "$$last" ]; then \
+			printf "$(YELLOW)  git checkout v%s && make run && git checkout - && make update$(NC)\n" "$${last%%-*}"; \
+		else \
+			printf "$(YELLOW)  git checkout v<that version> && make run && git checkout - && make update$(NC)\n"; \
+		fi; \
+		exit 1; \
+	fi
+
+#------------------------------------------------------------------------------
 # [ TESTS ] -------------------------------------------------------------------
 # Fixtures only — no containers, no database. Not shipped with the release.
 
@@ -174,6 +214,8 @@ test:
 	@bash tests/test-check-env.sh
 	@printf "\n"
 	@bash tests/test-compose-env.sh
+	@printf "\n"
+	@bash tests/test-update-path.sh
 	@printf "\n"
 	@bash tests/test-changelog-section.sh
 	@printf "\n"
@@ -456,9 +498,11 @@ run:
 	@printf "\n\n\033[1;37m%s\033[0m\n" "=====================[ LAUNCHING DOCKER COMPOSE ]====================="
 	@$(call require_version)
 	@${MAKE} check-not-1x
+	@${MAKE} check-running-version
 	@${MAKE} generate-env
 	@${MAKE} check-certs
 	@VERSION=$(VERSION) docker compose up -d --build --remove-orphans
+	@$(call record_run)
 	@${MAKE} check-metrics-schema
 
 .PHONY: run-no-cert-check
@@ -466,9 +510,11 @@ run-no-cert-check:
 	@printf "\n\n\033[1;37m%s\033[0m\n" "=====================[ LAUNCHING DOCKER COMPOSE (NO CERT CHECK) ]====================="
 	@$(call require_version)
 	@${MAKE} check-not-1x
+	@${MAKE} check-running-version
 	@${MAKE} generate-env
 	@${MAKE} check-cert-paths
 	@VERSION=$(VERSION) docker compose up -d --build --remove-orphans
+	@$(call record_run)
 	@${MAKE} check-metrics-schema
 
 .PHONY: update
@@ -489,16 +535,20 @@ update:
 stop:
 	@printf "\n\n\033[1;37m%s\033[0m\n" "=====================[ STOPPING CONTAINERS ]====================="
 	@$(call require_version)
-	@VERSION=$(VERSION) docker compose down
+	@export VERSION=$(VERSION); docker compose stop && \
+		left="$$(docker compose ps -q --status running)" && \
+		if [ -n "$$left" ]; then docker stop $$left; fi
 
 .PHONY: restart
 restart:
 	@printf "\n\n\033[1;37m%s\033[0m\n" "=====================[ RESTARTING CONTAINERS ]====================="
 	@$(call require_version)
 	@${MAKE} check-not-1x
+	@${MAKE} check-running-version
 	@${MAKE} generate-env
 	@${MAKE} check-certs
 	@export VERSION=$(VERSION); docker compose down --remove-orphans && docker compose up -d --build
+	@$(call record_run)
 	@${MAKE} check-metrics-schema
 
 # Traefik reads the certificate files once at startup, so a renewed certificate
