@@ -31,6 +31,7 @@ All notable changes to this project are documented in this file.
 - Logo, icons, the CARTO map key, invitation email texts and interface languages are set in the admin panel, and the update moves the `.env` values there; the name and colour from the admin panel apply to the web console too. The `branding/` directory is handed to the `nobody` user on every start.
 - The web console terminal returns to the same session after a connection drop; the web console and tunnels see the user's real IP address, not the proxy's; a tunnel opening error names the cause.
 - Interface fonts are bundled, Google Fonts is not needed; address search does not send the Wiren Board email to the OpenStreetMap service.
+- Metrics are compressed after 5 days instead of 7, and compression and removal of old metrics run at night (05:00 and 01:00 UTC); a long Grafana query no longer fails the update.
 - Password reset and 2FA emails come in the user's language; the controller export holds up to 5000 rows and the agent's last contact time.
 
 ### Added
