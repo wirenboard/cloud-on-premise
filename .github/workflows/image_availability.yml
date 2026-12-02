@@ -34,5 +34,5 @@ jobs:
           set -euo pipefail
           args=()
           [[ -z "${EXTRA_IMAGE:-}" ]] || args+=("$EXTRA_IMAGE")
-          python3 .github/scripts/registry_check.py pullable "${args[@]}"
+          .github/scripts/images.sh "${args[@]}"
 

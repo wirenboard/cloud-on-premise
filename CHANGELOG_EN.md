@@ -25,7 +25,7 @@ All notable changes to this project are documented in this file.
 
 ### Changed
 
-- `make update` downloads the release files and images itself, checks before stopping the cloud that updating from the running version is supported, dumps the main database, and fails when the new version does not come up. 2.1.0 updates from 2.0.1; logins that differ only by letter case stop the update before any change.
+- `make update` downloads the release files and images itself, dumps the main database before stopping the cloud, and fails when the new version does not come up. 2.1.0 updates from 2.0.0 and 2.0.1; logins that differ only by letter case stop the update before any change.
 - `make run` and `make restart` refuse while the server has containers of another version of the cloud; `make stop` no longer removes containers; `make update` removes the previous version's images once the new one runs.
 - The MinIO file storage is replaced with SeaweedFS on a separate docker network `<DOCKER_NET_NAME>_storage`, with no files carried over from MinIO; the update writes random keys to `.env` for an unset `MINIO_ROOT_USER` and `MINIO_ROOT_PASSWORD`.
 - Logo, icons, the CARTO map key, invitation email texts and interface languages are set in the admin panel, and the update moves the `.env` values there; the name and colour from the admin panel apply to the web console too. The `branding/` directory is handed to the `nobody` user on every start.
@@ -37,7 +37,7 @@ All notable changes to this project are documented in this file.
 
 - Metrics sending interval per controller: from 60 to 240 seconds.
 - An email to the owner on sign-in from a new device.
-- Fallback mail servers `EMAIL_FALLBACK_URLS`, proxy `HTTPS_PROXY` and `NO_PROXY`, web console timeouts (`WS_RESUME_*`, `SSH_CHANNEL_TIMEOUT`, `SFTP_TIMEOUT`, `DELETE_TIMEOUT`) in `.env`.
+- Fallback mail servers `EMAIL_FALLBACK_URLS`, proxy `HTTPS_PROXY` and `NO_PROXY` in `.env`.
 
 ## [2.0.1] - 2026-09-30
 

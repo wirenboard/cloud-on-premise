@@ -301,7 +301,7 @@ make run
 
 ✅ Your cloud is now ready.
 
-> 💡 In `docker compose ps -a` the `explain-guard` and `timescale-init` services stay `Exited (0)`: they are one-off start-up tasks, this is expected.
+> 💡 In `docker compose ps -a` the `timescale-init` and `branding-init` services stay `Exited (0)`: they are one-off start-up tasks, this is expected.
 
 ---
 
@@ -431,15 +431,12 @@ skips it.
 If you want to use your own private and public JWT keys, place `private.pem` and `public.pem` in
 the `jwt` directory in the project root — otherwise they are generated automatically.
 
-### Email, proxy and web console
+### Email and proxy
 
 | Variable | What it sets |
 |---|---|
 | `EMAIL_FALLBACK_URLS` | Backup mail servers, comma-separated (`smtp+tls://user:password@host:587` or `smtp+ssl://…:465`): an email goes through the next one when the main `EMAIL_HOST` does not take it |
 | `HTTPS_PROXY`, `NO_PROXY` | Proxy for the cloud's outbound HTTPS requests and your exceptions from it; the cloud services reach each other past the proxy |
-| `WS_RESUME_GRACE`, `WS_RESUME_GRACE_PAGE_CLOSED`, `WS_RESUME_BUFFER_SIZE` | How many seconds a web console terminal waits to be resumed after a dropped connection or a closed page, and how many bytes of output it keeps meanwhile |
-| `WS_RESUME_MAX_DETACHED`, `WS_RESUME_BUSY_PING_TIMEOUT` | How many detached terminals of one tab stay open on the controller, and how many seconds to wait for the previous tab to answer before handing the terminal to a new one |
-| `SSH_CHANNEL_TIMEOUT`, `SFTP_TIMEOUT`, `DELETE_TIMEOUT` | Web console timeouts (seconds): opening an SSH channel, file operations, deleting files |
 
 Defaults are in [`.env.example`](.env.example).
 
@@ -567,34 +564,31 @@ make update
 is on a release tag (`git checkout vX.Y.Z`), there is no `git pull` and the cloud is updated to that tag. A directory
 without git (release files laid out by hand, e.g. with no access to GitHub) is updated to the files in it.
 
-> From 2.0.1 to 2.1.0, once: `git pull && make update` — the `make update` of 2.0.1 does not download files.
+> From 2.0.x to 2.1.0, once: `git pull && make update` — the `make update` of 2.0.x does not download files.
 
-While the cloud keeps running, `make update` checks that updating from this version is supported and runs the
-release's one-off checks (for 2.1.0, logins that differ only by letter case); if a check fails, nothing is
-changed. Then it completes `.env` (`make generate-env`), checks the certificates, pulls the images and dumps
-the main database into `backups/pg-update-<running version>-<time>.sql.gz` (the last three of each version are kept;
-the dumps of `make backup` are left alone). Only after that the cloud stops: `make update` removes the containers of the previous
-version, including services the new one no longer has, removes duplicate Grafana organisations and starts the
-new version. Along the way it removes untagged images left by earlier builds. Running `make update` again on the same version rebuilds the
-cloud without the one-off checks.
+While the cloud keeps running, `make update` runs the release's one-off checks (for 2.1.0, logins that differ
+only by letter case); if a check fails, nothing is changed. Then it completes `.env` (`make generate-env`),
+checks the certificates, pulls the images and dumps the main database into
+`backups/pg-update-<running version>-<time>.sql.gz` (the last three of each version are kept; the dumps of
+`make backup` are left alone). Only after that the cloud stops: `make update` removes the containers of the
+previous version, removes duplicate Grafana organisations and starts the new version, waiting until every
+service is healthy; the backend gets up to 30 minutes to migrate the database. Once the new version runs, the
+previous version's images are removed: a rollback pulls them again.
 
-While the server has containers of the previous version, `make run` and `make restart` on the new files
-refuse and point to `make update`: otherwise the new version would start without the checks and the backup.
-`make update` updates only a running cloud, so first start a cloud stopped by `make stop` as the previous
-version with its own files — `git checkout v2.0.1 && make run && git checkout -` — then run `make update`.
-The same goes when the containers are removed (the `make stop` of 2.0.1 ran `docker compose down`):
-`make run` compares the version of the files with the version of the last start and refuses without a record
-of it.
+While the server has containers of another version — running or stopped by `make stop` — `make run` and
+`make restart` on the new files refuse and point to `make update`. `make update` updates only a running cloud:
+first start a stopped one with its own files — `git checkout v<version> && make run && git checkout -`. When
+the containers are removed this check does not fire: start the previous version with its own files before
+updating.
 
-**Which versions.** 2.1.0 is updated to from 2.0.1. Update a 2.0.0 installation to 2.0.1 first:
-`git checkout v2.0.1 && make update && git checkout - && make update`. Move a 1.x
-installation to 2.0.1 first with `make upgrade` of that release (the section below).
+**Which versions.** 2.1.0 is updated to from 2.0.0 and 2.0.1. Move a 1.x installation to 2.0.1 first with
+`make upgrade` of that release (the section below).
 
 **Rolling back.** The dump in `backups/` holds only the main database. The metrics database upgrades the
 TimescaleDB extension on the first start of 2.1.0, and 2.0.1 no longer starts on it. To be able to go back to
 2.0.1, take a snapshot of the server or a copy of the Docker volumes with the cloud stopped before the update.
 To roll back, restore the whole server snapshot or, for a copy of the volumes:
-`docker compose down --remove-orphans && rm -f .last-run-version`, restore the volumes,
+`docker compose down --remove-orphans`, restore the volumes,
 `git checkout v2.0.1 && make run`.
 
 **From 2.0.1 to 2.1.0.**

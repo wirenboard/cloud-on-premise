@@ -167,40 +167,14 @@ check-not-1x:
 #------------------------------------------------------------------------------
 # [ VERSION GUARD ] -----------------------------------------------------------
 
-RUN_RECORD := $(shell bash scripts/env.sh record)
-
-define record_run
-	bash scripts/env.sh record-run "$(VERSION)"
-endef
-
 # After `git pull` the files are newer than the running stack; starting them here
 # would migrate the database with no backup to roll back to.
 .PHONY: check-running-version
 check-running-version:
 	@running="$$(VERSION=$(VERSION) bash scripts/env.sh versions -a)"; \
 	if [ -n "$$running" ] && [ "$$running" != "$(VERSION)" ]; then \
-		printf "$(RED)ERROR: the running stack is %s, the files are %s.$(NC)\n" "$$running" "$(VERSION)"; \
-		if [ -z "$$(VERSION=$(VERSION) docker compose ps -q --status running 2>/dev/null)" ]; then \
-			printf "$(YELLOW)The stack is stopped: start it with its own files, return to these and update:$(NC)\n"; \
-			printf "$(YELLOW)  git checkout v%s && make run && git checkout - && make update$(NC)\n" "$${running%%-*}"; \
-		else \
-			printf "$(YELLOW)Run 'make update': it checks the release conditions, backs up the database and switches.$(NC)\n"; \
-		fi; \
-		exit 1; \
-	fi; \
-	[ -z "$$running" ] || exit 0; \
-	data="$$(VERSION=$(VERSION) bash scripts/env.sh pg-data)"; \
-	[ -n "$$data" ] || exit 0; \
-	last="$$(tr -d '[:space:]' 2>/dev/null < $(RUN_RECORD))"; \
-	if [ "$$last" != "$(VERSION)" ]; then \
-		printf "$(RED)ERROR: the database of %s is here (%s) with no containers, the files are %s.$(NC)\n" "$${last:-an unrecorded version}" "$$data" "$(VERSION)"; \
-		printf "$(YELLOW)Starting %s on it would migrate the database with no backup to roll back to.$(NC)\n" "$(VERSION)"; \
-		printf "$(YELLOW)Start the version that ran last with its own files, return to these and update:$(NC)\n"; \
-		if [ -n "$$last" ]; then \
-			printf "$(YELLOW)  git checkout v%s && make run && git checkout - && make update$(NC)\n" "$${last%%-*}"; \
-		else \
-			printf "$(YELLOW)  git checkout v<that version> && make run && git checkout - && make update$(NC)\n"; \
-		fi; \
+		printf "$(RED)ERROR: the containers here are %s, the files are %s.$(NC)\n" "$$running" "$(VERSION)"; \
+		printf "$(YELLOW)Run 'make update': it checks the release conditions, backs up the database and switches.$(NC)\n"; \
 		exit 1; \
 	fi
 
@@ -213,10 +187,6 @@ check-running-version:
 test:
 	@printf "\n\n\033[1;37m%s\033[0m\n" "=====================[ TESTS ]====================="
 	@bash tests/test-check-env.sh
-	@printf "\n"
-	@bash tests/test-compose-env.sh
-	@printf "\n"
-	@bash tests/test-changelog-section.sh
 	@printf "\n"
 	@bash migration/tests/test-migrate-env.sh
 	@printf "\n"
@@ -344,21 +314,6 @@ endif
 			bad=1; \
 		fi; \
 	done; \
-	[ $$bad -eq 0 ] || exit 1
-	@bad=0; \
-	for var in WS_RESUME_GRACE WS_RESUME_GRACE_PAGE_CLOSED WS_RESUME_BUFFER_SIZE WS_RESUME_MAX_DETACHED \
-	           SSH_CHANNEL_TIMEOUT SFTP_TIMEOUT DELETE_TIMEOUT; do \
-		val="$$(bash scripts/env.sh getcompose "$$var" $(ENV_FILE))"; \
-		if [ -n "$$val" ] && ! printf '%s' "$$val" | grep -Eq '^[0-9]+$$'; then \
-			printf "$(RED)ERROR: %s must be a whole number, it is '%s' — the web console would not start.$(NC)\n" "$$var" "$$val"; \
-			bad=1; \
-		fi; \
-	done; \
-	val="$$(bash scripts/env.sh getcompose WS_RESUME_BUSY_PING_TIMEOUT $(ENV_FILE))"; \
-	if [ -n "$$val" ] && ! printf '%s' "$$val" | grep -Eq '^[0-9]+(\.[0-9]+)?$$'; then \
-		printf "$(RED)ERROR: WS_RESUME_BUSY_PING_TIMEOUT must be a number of seconds, it is '%s' — the web console would not start.$(NC)\n" "$$val"; \
-		bad=1; \
-	fi; \
 	[ $$bad -eq 0 ] || exit 1
 	@result=0; \
 	for var in $(REQUIRED_VARS); do \
@@ -501,7 +456,6 @@ run:
 	@${MAKE} generate-env
 	@${MAKE} check-certs
 	@VERSION=$(VERSION) docker compose up -d --build --remove-orphans
-	@$(call record_run)
 	@${MAKE} check-metrics-schema
 
 .PHONY: run-no-cert-check
@@ -513,7 +467,6 @@ run-no-cert-check:
 	@${MAKE} generate-env
 	@${MAKE} check-cert-paths
 	@VERSION=$(VERSION) docker compose up -d --build --remove-orphans
-	@$(call record_run)
 	@${MAKE} check-metrics-schema
 
 .PHONY: update
@@ -540,7 +493,6 @@ restart:
 	@${MAKE} generate-env
 	@${MAKE} check-certs
 	@export VERSION=$(VERSION); docker compose down --remove-orphans && docker compose up -d --build
-	@$(call record_run)
 	@${MAKE} check-metrics-schema
 
 # Traefik reads the certificate files once at startup, so a renewed certificate
