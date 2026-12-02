@@ -27,7 +27,6 @@ if [ -z "${UPDATE_FILES_PULLED:-}" ]; then
 fi
 
 VERSION="$(tr -d '[:space:]' < VERSION)"
-LOGIN_CHECK="upgrade/2.1.0/logins-differ-only-by-case.sql"
 KEEP_DUMPS=3
 BACKEND_WAIT="${BACKEND_WAIT:-1800}"
 
@@ -73,30 +72,19 @@ fi
 one_time=0
 [ "${running%%-*}" = "${VERSION%%-*}" ] || one_time=1
 
-check_logins() {
-    say "------ Logins that differ only by letter case ------" "$NC"
-    pairs="$(compose exec -T postgres psql -U "$(env_value POSTGRES_USER)" -d "$(env_value POSTGRES_DB)" \
-        -v ON_ERROR_STOP=1 -At -F ' ' < "$LOGIN_CHECK")" || {
-        say "ERROR: could not run the login check on the database; $running keeps running, nothing was switched." "$RED"
-        exit 1
-    }
-    if [ -n "$pairs" ]; then
-        say "ERROR: these logins differ only by letter case, and migration users.0020 of $VERSION fails on them (id, login):" "$RED"
-        printf '%s\n' "$pairs"
-        say "Rename or delete one login of each pair in the admin panel, then run 'make update' again. $running keeps running, nothing was switched." "$YELLOW"
-        exit 1
-    fi
-    say "None." "$GREEN"
-}
-
-[ "$one_time" = 0 ] || check_logins
-
 "$MAKE" generate-env
 "$MAKE" check-certs
 
 # Pulled while the old version still serves: a failed pull leaves it running.
 compose pull || {
     say "ERROR: could not pull the $VERSION images; $running keeps running, nothing was switched." "$RED"
+    exit 1
+}
+
+# The backend of the new version checks the data its migrations need, read-only; migrate repeats it before the first migration.
+say "------ Preflight: the data the $VERSION migrations need ------" "$NC"
+compose run --rm --no-deps backend uv run --no-dev ./manage.py preflight || {
+    say "ERROR: the preflight check did not pass (see above); $running keeps running, nothing was switched." "$RED"
     exit 1
 }
 
@@ -114,9 +102,6 @@ find backups -maxdepth 1 -name "pg-update-${running}-[0-9]*.sql.gz" | sort |
     awk -v keep="$KEEP_DUMPS" '{ all[NR] = $0 } END { for (i = 1; i <= NR - keep; i++) print all[i] }' |
     while IFS= read -r old; do rm -f -- "$old"; done
 say "Database dump: $dump" "$GREEN"
-
-# A login created while the images were pulling would fail users.0020 after the stop.
-[ "$one_time" = 0 ] || check_logins
 
 failed() {
     say "ERROR: the update to $VERSION stopped: $1." "$RED"

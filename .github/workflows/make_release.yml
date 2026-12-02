@@ -140,7 +140,6 @@ jobs:
             traefik/**
             jwt/**
             scripts/**
-            upgrade/**
             telegraf/**
             grafana/**
             migration/upgrade.sh
