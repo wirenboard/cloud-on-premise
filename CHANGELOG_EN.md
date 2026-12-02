@@ -17,6 +17,7 @@ All notable changes to this project are documented in this file.
 - A tunnel did not recover after the cloud dropped its connection, and the controller web interface through a tunnel threw the user back to sign-in because of a foreign cookie on the parent domain (for example, Yandex Metrica).
 - Metrics were lost: Telegraf dropped a batch because of an extra tag or a NUL character, and controllers with an agent older than 1.8.1 lost them for about three hours after the MQTT broker on them restarted.
 - A controller with an agent older than 1.4.2, deleted from the cloud and added again, did not get its activation link.
+- The graphs on the controller page did not move on: they showed the hour before the page was opened, and a loading failure popped up as an error every minute.
 - The admin panel could not save an organisation with about 480 or more controllers.
 - Controller services stayed after the controller was deleted from the cloud, and the organisation that added it next saw someone else's services. The leftover services are removed during the update.
 - An email change broke the user's Grafana sign-in, and organisations created at the same time left excess Grafana organisations. The excess organisations are removed during the update; the `fix_grafana_logins` command repairs the broken accounts.
@@ -33,6 +34,7 @@ All notable changes to this project are documented in this file.
 - The web console terminal returns to the same session after a connection drop; the web console and tunnels see the user's real IP address, not the proxy's; a tunnel opening error names the cause.
 - Interface fonts are bundled, Google Fonts is not needed; address search does not send the Wiren Board email to the OpenStreetMap service.
 - Metrics are compressed after 5 days instead of 7, and compression and removal of old metrics run at night (05:00 and 01:00 UTC); a long Grafana query no longer fails the update.
+- The outdated agent banner names the controller release metrics need (wb-2507 or newer) and links to the software update guide.
 - Password reset and 2FA emails come in the user's language; the controller export holds up to 5000 rows and the agent's last contact time.
 
 ### Added
