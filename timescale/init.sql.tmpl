@@ -1,22 +1,23 @@
 -- TimescaleDB bootstrap for single-node on-premise.
--- Rendered from cloud-infrastructure roles/deploy_stack/templates/timescale-init.sql.j2
--- at cd394bae. Update the revision when re-syncing: it is the base for the next diff.
--- Already carries the view security_barrier of 2355e29, the statistics revokes of a1378c2
--- and the TEMP, template1 and ensure_measurement closures of cloud-infrastructure #293.
+-- Synced by hand with cloud-infrastructure roles/deploy_stack/templates/timescale-init.sql.j2
+-- at d5e4835. Update the revision when re-syncing: it is the base for the next diff.
 --
 -- Deliberate differences from that base, so the next diff is not mistaken for drift:
 -- the HA cluster is collapsed to one node, Jinja variables to constants and
--- __PLACEHOLDERS__, and nothing here logs in as the exporter or backup roles.
+-- __PLACEHOLDERS__, nothing here logs in as the exporter or backup roles, passwords
+-- are re-set on every apply, retention is set by the admin (up to 3650 days), the
+-- per-host retention job is on, and chunks span 2 days instead of 1: long retention
+-- would otherwise double the chunk count every query plans over.
 --
 -- __TELEGRAF_USER__ / __TELEGRAF_PASSWORD__ / __GRAFANA_USER__ / __GRAFANA_PASSWORD__
--- are substituted from the environment by 10-apply-init.sh.
+-- are substituted from the environment by apply-init.sh.
 --
 -- Numeric tuning values are taken from upstream group_vars/all/vars.yml:
---   chunk_interval_days=2, compression_after_days=7,
+--   chunk_interval_days=2, compression_after_days=5,
 --   retention: __RETENTION_DAYS__ days (METRICS_RETENTION_DAYS), with a
 --   safety-net drop_after of __RETENTION_SAFETY_DAYS__ days,
---   host_retention_job_hour_utc=3, job_interval_days=1,
---   views_reader: 15s/30s/5s/32MB, all_reader: 30s/60s/10s/32MB.
+--   host_retention_job_hour_utc=3, job_interval_days=1, compression at 05:00 UTC,
+--   retention at 01:00 UTC, views_reader: 15s/30s/5s/32MB, all_reader: 50s/100s/15s/32MB.
 -- The exporter/backup/replicator roles are created for SQL parity but are
 -- unused on-premise (no Prometheus exporter / pgbackrest / Patroni replica).
 
@@ -237,6 +238,15 @@ DECLARE
   v_index record;
   v_readable_sql text;
   v_numeric_readable_sql text;
+  v_compress_orderby text := 'topic, time DESC';
+  v_compress_segmentby text := 'organization_id,host';
+  v_compression_enabled boolean;
+  v_cur_orderby text;
+  v_cur_segmentby text;
+  v_stats_target constant int := 1000;
+  v_stats_columns constant text[] := ARRAY['organization_id', 'host', 'topic'];
+  v_stats_stale boolean;
+  v_chunk regclass;
 BEGIN
   IF meas <> 'mqtt_metrics' THEN
     RAISE LOG 'unsupported metrics measurement %, only mqtt_metrics is created', meas;
@@ -273,29 +283,64 @@ BEGIN
     );
   END IF;
 
-  IF NOT EXISTS (
-    SELECT 1 FROM timescaledb_information.hypertables
-    WHERE hypertable_name = meas
-      AND hypertable_schema = 'public'
-      AND compression_enabled = TRUE
-  ) THEN
+  SELECT compression_enabled
+    INTO v_compression_enabled
+  FROM timescaledb_information.hypertables
+  WHERE hypertable_name = meas AND hypertable_schema = 'public';
+
+  IF NOT coalesce(v_compression_enabled, FALSE) THEN
     EXECUTE format(
-      $sql$
-        ALTER TABLE public.%I SET (
-          timescaledb.compress,
-          timescaledb.compress_orderby = 'time DESC',
-          timescaledb.compress_segmentby = 'organization_id,host'
-        )
-      $sql$,
-      meas
+      'ALTER TABLE public.%I SET (timescaledb.compress, timescaledb.compress_orderby = %L, timescaledb.compress_segmentby = %L)',
+      meas, v_compress_orderby, v_compress_segmentby
     );
+  ELSE
+    SELECT segmentby, orderby
+      INTO v_cur_segmentby, v_cur_orderby
+    FROM timescaledb_information.hypertable_columnstore_settings
+    WHERE hypertable = measurement;
+
+    -- The view quotes column names ("time" DESC).
+    IF translate(lower(coalesce(v_cur_orderby,   '')), ' "', '') IS DISTINCT FROM translate(lower(v_compress_orderby),   ' "', '')
+       OR translate(lower(coalesce(v_cur_segmentby, '')), ' "', '') IS DISTINCT FROM translate(lower(v_compress_segmentby), ' "', '') THEN
+      -- Only future compression changes; an edge case must not fail the update.
+      BEGIN
+        EXECUTE format(
+          'ALTER TABLE public.%I SET (timescaledb.compress_orderby = %L, timescaledb.compress_segmentby = %L)',
+          meas, v_compress_orderby, v_compress_segmentby
+        );
+        RAISE NOTICE 'compression layout reconciled for %: orderby=(%), segmentby=(%)',
+          meas, v_compress_orderby, v_compress_segmentby;
+      EXCEPTION WHEN others THEN
+        RAISE WARNING 'compression layout reconcile skipped for % (%): keeping existing', meas, SQLERRM;
+      END;
+    END IF;
   END IF;
 
-  PERFORM add_compression_policy(measurement, INTERVAL '7 days', if_not_exists => TRUE);
+  PERFORM add_compression_policy(measurement, INTERVAL '5 days', if_not_exists => TRUE);
+
+  -- add_compression_policy leaves an existing policy as it is.
+  PERFORM alter_job(
+    job_id,
+    schedule_interval => INTERVAL '1 day',
+    fixed_schedule    => TRUE,
+    initial_start     => (date_trunc('day', now() AT TIME ZONE 'UTC') + INTERVAL '29 hours') AT TIME ZONE 'UTC',
+    timezone          => 'UTC',
+    config            => coalesce(config, '{}'::jsonb) || jsonb_build_object('compress_after', '5 days')
+  )
+  FROM timescaledb_information.jobs
+  WHERE proc_name = 'policy_compression'
+    AND hypertable_name = meas;
 
   PERFORM add_retention_policy(measurement, INTERVAL '__RETENTION_SAFETY_DAYS__ days', if_not_exists => TRUE);
 
-  PERFORM alter_job(job_id, config => coalesce(config, '{}'::jsonb) || jsonb_build_object('drop_after', '__RETENTION_SAFETY_DAYS__ days'))
+  PERFORM alter_job(
+    job_id,
+    schedule_interval => INTERVAL '1 day',
+    fixed_schedule    => TRUE,
+    initial_start     => (date_trunc('day', now() AT TIME ZONE 'UTC') + INTERVAL '25 hours') AT TIME ZONE 'UTC',
+    timezone          => 'UTC',
+    config            => coalesce(config, '{}'::jsonb) || jsonb_build_object('drop_after', '__RETENTION_SAFETY_DAYS__ days')
+  )
   FROM timescaledb_information.jobs
   WHERE proc_name = 'policy_retention'
     AND hypertable_name = meas;
@@ -306,9 +351,9 @@ BEGIN
     ('org_time_desc_idx',            '(organization_id, time DESC)',              ''),
     ('org_host_time_desc_idx',       '(organization_id, host, time DESC)',        ''),
     ('host_time_desc_idx',           '(host, time DESC)',                         ''),
-    ('topic_time_desc_idx',          '(topic, time DESC)',                        ''),
-    ('host_topic_time_desc_idx',     '(host, topic, time DESC)',                  ''),
-    ('org_host_topic_time_desc_idx', '(organization_id, host, topic, time DESC)', '')
+    ('org_host_topic_time_desc_idx', '(organization_id, host, topic, time DESC)', ''),
+    ('org_host_time_release_idx',    '(organization_id, host, time DESC)',        'WHERE topic = ''/devices/system/controls/Release name'''),
+    ('topic_time_disk_ram_idx',      '(topic, time DESC)',                        'WHERE topic IN (''/devices/metrics/controls/data_total_space'', ''/devices/metrics/controls/data_used_space'', ''/devices/metrics/controls/ram_total'')')
     ) AS v(suffix, columns, where_clause)
   LOOP
     -- A new index here builds under the lock of the single transaction this file
@@ -323,9 +368,48 @@ BEGIN
     );
   END LOOP;
 
-  EXECUTE format('ALTER TABLE public.%I ALTER COLUMN organization_id SET STATISTICS 1000', meas);
-  EXECUTE format('ALTER TABLE public.%I ALTER COLUMN host SET STATISTICS 1000', meas);
-  EXECUTE format('ALTER TABLE public.%I ALTER COLUMN topic SET STATISTICS 1000', meas);
+  -- ALTER on a hypertable locks every chunk and a full ANALYZE takes minutes: touch only what differs.
+  SELECT EXISTS (
+    SELECT 1
+    FROM pg_attribute
+    WHERE attrelid = measurement
+      AND attname = ANY (v_stats_columns)
+      AND attstattarget IS DISTINCT FROM v_stats_target
+  ) INTO v_stats_stale;
+
+  IF v_stats_stale THEN
+    EXECUTE format(
+      'ALTER TABLE public.%I ALTER COLUMN organization_id SET STATISTICS %s,'
+      ' ALTER COLUMN host SET STATISTICS %s,'
+      ' ALTER COLUMN topic SET STATISTICS %s',
+      meas, v_stats_target, v_stats_target, v_stats_target
+    );
+    EXECUTE format('ANALYZE public.%I', meas);
+  ELSE
+    FOR v_chunk IN
+      SELECT format('%I.%I', chunk_schema, chunk_name)::regclass
+      FROM timescaledb_information.chunks
+      WHERE hypertable_schema = 'public'
+        AND hypertable_name = meas
+        AND NOT is_compressed
+    LOOP
+      IF EXISTS (
+        SELECT 1
+        FROM pg_attribute
+        WHERE attrelid = v_chunk
+          AND attname = ANY (v_stats_columns)
+          AND attstattarget IS DISTINCT FROM v_stats_target
+      ) THEN
+        EXECUTE format(
+          'ALTER TABLE ONLY %s ALTER COLUMN organization_id SET STATISTICS %s,'
+          ' ALTER COLUMN host SET STATISTICS %s,'
+          ' ALTER COLUMN topic SET STATISTICS %s',
+          v_chunk, v_stats_target, v_stats_target, v_stats_target
+        );
+        EXECUTE format('ANALYZE %s', v_chunk);
+      END IF;
+    END LOOP;
+  END IF;
 
   -- ORDER BY inside: a barrier view is not flattened, so without it a latest-value query reads the whole range.
   v_readable_sql := format(
@@ -590,17 +674,17 @@ ALTER ROLE views_reader SET statement_timeout = '15s';
 ALTER ROLE views_reader SET idle_in_transaction_session_timeout = '30s';
 ALTER ROLE views_reader SET lock_timeout = '5s';
 ALTER ROLE views_reader SET work_mem = '32MB';
-ALTER ROLE all_reader SET statement_timeout = '30s';
-ALTER ROLE all_reader SET idle_in_transaction_session_timeout = '60s';
-ALTER ROLE all_reader SET lock_timeout = '10s';
+ALTER ROLE all_reader SET statement_timeout = '50s';
+ALTER ROLE all_reader SET idle_in_transaction_session_timeout = '100s';
+ALTER ROLE all_reader SET lock_timeout = '15s';
 ALTER ROLE all_reader SET work_mem = '32MB';
 
 DO $$
 DECLARE
   v_role name;
   v_service_roles name[] := ARRAY[
+    session_user,
     '__TELEGRAF_USER__'::name,
-    '__GRAFANA_USER__'::name,
     'ts_exporter'::name,
     'ts_backup'::name
   ];
@@ -625,11 +709,17 @@ BEGIN
       AND pg_has_role(r.rolname, 'all_reader', 'member')
       AND NOT (r.rolname = ANY(v_service_roles))
   LOOP
-    EXECUTE format('ALTER ROLE %I SET statement_timeout = %L', v_role, '30s');
-    EXECUTE format('ALTER ROLE %I SET idle_in_transaction_session_timeout = %L', v_role, '60s');
-    EXECUTE format('ALTER ROLE %I SET lock_timeout = %L', v_role, '10s');
+    EXECUTE format('ALTER ROLE %I SET statement_timeout = %L', v_role, '50s');
+    EXECUTE format('ALTER ROLE %I SET idle_in_transaction_session_timeout = %L', v_role, '100s');
+    EXECUTE format('ALTER ROLE %I SET lock_timeout = %L', v_role, '15s');
     EXECUTE format('ALTER ROLE %I SET work_mem = %L', v_role, '32MB');
   END LOOP;
+
+  -- The superuser the backend and this file run as got the reader limits up to 2.1.
+  EXECUTE format('ALTER ROLE %I SET statement_timeout = %L', session_user, '1h');
+  EXECUTE format('ALTER ROLE %I RESET idle_in_transaction_session_timeout', session_user);
+  EXECUTE format('ALTER ROLE %I RESET lock_timeout', session_user);
+  EXECUTE format('ALTER ROLE %I RESET work_mem', session_user);
 END$$;
 
 -- Apply ensure_measurement to hypertables that already exist.
@@ -646,7 +736,6 @@ BEGIN
   LOOP
     RAISE NOTICE 'Processing hypertable: %', v_ht_name;
     CALL ensure_measurement(v_ht_name);
-    EXECUTE format('ANALYZE public.%I', v_ht_name);
   END LOOP;
 END$$;
 

@@ -27,11 +27,6 @@ on:
 permissions:
   contents: read
 
-# The waiter matches receiver runs by start time only, so overlapping runs would take each other's builds.
-concurrency:
-  group: build-all-onpremise
-  cancel-in-progress: false
-
 jobs:
   read_version:
     runs-on: ubuntu-latest
@@ -67,56 +62,32 @@ jobs:
   dispatch-all:
     needs: read_version
     runs-on: ubuntu-latest
-    timeout-minutes: 10
-    outputs:
-      dispatched_after: ${{ steps.dispatch.outputs.since }}
+    strategy:
+      matrix:
+        repository: [cloud-backend, cloud-frontend, cloud-tunnel, cloud-webssh]
     steps:
-      - uses: actions/checkout@v6
+      - name: Dispatch to ${{ matrix.repository }}
+        uses: peter-evans/repository-dispatch@v4
+        with:
+          token: ${{ secrets.GHCR_TOKEN }}
+          repository: "wirenboard/${{ matrix.repository }}"
+          event-type: build-on-premise
+          client-payload: >-
+            {
+              "REGISTRY": "${{ inputs.REGISTRY }}",
+              "TARGET": "${{ inputs.TARGET }}",
+              "IMAGE_VERSION": "${{ needs.read_version.outputs.image_version }}",
+              "GROUP": "on-premise",
+              "REF": "${{ needs.read_version.outputs.ref }}"
+            }
 
-      - id: dispatch
-        name: Dispatch to the product repositories
-        env:
-          GH_TOKEN: ${{ secrets.GHCR_TOKEN }}
-          REGISTRY: ${{ inputs.REGISTRY }}
-          TARGET: ${{ inputs.TARGET }}
-          IMAGE_VERSION: ${{ needs.read_version.outputs.image_version }}
-          REF: ${{ needs.read_version.outputs.ref }}
-        run: .github/scripts/dispatch-receivers.sh cloud-backend cloud-frontend cloud-tunnel cloud-webssh
-
-  wait-builds:
-    needs: [read_version, dispatch-all]
-    runs-on: ubuntu-latest
-    timeout-minutes: 75
-    steps:
-      - uses: actions/checkout@v6
-
-      - name: Wait for the image builds in the product repositories
-        env:
-          GH_TOKEN: ${{ secrets.GHCR_TOKEN }}
-          DISPATCHED_AFTER: ${{ needs.dispatch-all.outputs.dispatched_after }}
-        run: .github/scripts/wait-receivers.sh "$DISPATCHED_AFTER" cloud-backend cloud-frontend cloud-tunnel cloud-webssh
-
-  check-version-label:
-    needs: [read_version, wait-builds]
-    if: inputs.REGISTRY == 'ghcr.io'
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@v6
-
-      - name: Backend images carry on-premise.version = X.Y.Z
-        env:
-          VERSION: ${{ needs.read_version.outputs.image_version }}
-          TARGET: ${{ inputs.TARGET }}
-        run: |
-          set -euo pipefail
-          TAG="$VERSION"
-          [[ "$TARGET" == "release" ]] || TAG="$VERSION-$TARGET"
-          python3 .github/scripts/registry_check.py label --version "$VERSION" --tag "$TAG"
-
-  explain-guard:
+  timescale:
+    needs: read_version
     if: inputs.REGISTRY == 'ghcr.io'
     permissions:
       contents: read
       packages: write
-    uses: ./.github/workflows/build_explain_guard.yml
+    uses: ./.github/workflows/build_timescale.yml
+    with:
+      ref: ${{ needs.read_version.outputs.ref }}
+      tag: ${{ inputs.TARGET == 'release' && needs.read_version.outputs.image_version || format('{0}-{1}', needs.read_version.outputs.image_version, inputs.TARGET) }}

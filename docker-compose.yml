@@ -118,25 +118,12 @@ services:
     volumes:
       - postgresData:/var/lib/postgresql/data
 
-  # Puts wb_explain_guard into a volume for timescale; tagged as the timescale image it is built against.
-  explain-guard:
-    image: ghcr.io/wirenboard/on-premise/wbc-timescale-guard:pg17.11-ts2.30.2
-    logging: *default-logging
-    restart: "no"
-    volumes:
-      - explainGuard:/out
-
   timescale:
     # timescaledb-ha image, but run as a plain single PostgreSQL instance
     # (no Patroni / etcd / HAProxy — those are upstream HA-only concerns).
-    image: timescale/timescaledb-ha:pg17.11-ts2.30.2
+    image: ghcr.io/wirenboard/on-premise/wbc-timescale:${VERSION}
     logging: *default-logging
     restart: always
-    # Overrides postgresql.conf; the first two libraries are the image's, the guard sees only server-logged messages.
-    command: ["postgres", "-c", "shared_preload_libraries=timescaledb,pg_textsearch,/opt/wbguard/wb_explain_guard", "-c", "log_min_messages=warning"]
-    depends_on:
-      explain-guard:
-        condition: service_completed_successfully
     environment:
       # The three passwords are generated into .env by 'make generate-env' and are
       # required by check-env: the literals below are only a bare-compose fallback.
@@ -154,10 +141,6 @@ services:
       TZ: UTC
     volumes:
       - timescaleData:/home/postgres/pgdata
-      - explainGuard:/opt/wbguard:ro
-      # init.sql.tmpl is rendered + applied by 10-apply-init.sh on first init.
-      - ./timescale/10-apply-init.sh:/docker-entrypoint-initdb.d/10-apply-init.sh:ro
-      - ./timescale/init.sql.tmpl:/timescale/init.sql.tmpl:ro
     healthcheck:
       # Over TCP on purpose: during initdb the temporary server listens on the unix
       # socket only, and a socket probe would report healthy while init is still running.
@@ -170,7 +153,7 @@ services:
   # The entrypoint applies init.sql only on a fresh volume, so without this a schema
   # change never reaches an existing installation. Idempotent, one transaction.
   timescale-init:
-    image: timescale/timescaledb-ha:pg17.11-ts2.30.2
+    image: ghcr.io/wirenboard/on-premise/wbc-timescale:${VERSION}
     logging: *default-logging
     restart: "no"
     environment:
@@ -185,10 +168,7 @@ services:
       GRAFANA_TIMESCALE_PASSWORD: ${GRAFANA_TIMESCALE_PASSWORD:-grafana_timescale_password}
       METRICS_RETENTION_DAYS: ${METRICS_RETENTION_DAYS:-30}
       TZ: UTC
-    entrypoint: ["/bin/bash", "/timescale/10-apply-init.sh"]
-    volumes:
-      - ./timescale/10-apply-init.sh:/timescale/10-apply-init.sh:ro
-      - ./timescale/init.sql.tmpl:/timescale/init.sql.tmpl:ro
+    entrypoint: ["/bin/bash", "/timescale/apply-init.sh"]
     depends_on:
       timescale:
         condition: service_healthy
@@ -239,6 +219,8 @@ services:
     depends_on:
       timescale:
         condition: service_healthy
+      timescale-init:
+        condition: service_completed_successfully
 
   traefik:
     image: traefik:3.7.16
@@ -324,15 +306,6 @@ services:
       SERVICE_NAME: "${SERVICE_NAME:-Wiren Board Cloud}"
       ABSOLUTE_URL: "https://${ABSOLUTE_SERVER}"
       PRIMARY_COLOR: "${PRIMARY_COLOR:-}"
-      # Defaults of cloud-webssh settings.py: an empty value fails its startup.
-      WS_RESUME_GRACE: ${WS_RESUME_GRACE:-600}
-      WS_RESUME_GRACE_PAGE_CLOSED: ${WS_RESUME_GRACE_PAGE_CLOSED:-150}
-      WS_RESUME_BUFFER_SIZE: ${WS_RESUME_BUFFER_SIZE:-65536}
-      WS_RESUME_MAX_DETACHED: ${WS_RESUME_MAX_DETACHED:-3}
-      WS_RESUME_BUSY_PING_TIMEOUT: ${WS_RESUME_BUSY_PING_TIMEOUT:-3}
-      SSH_CHANNEL_TIMEOUT: ${SSH_CHANNEL_TIMEOUT:-15}
-      SFTP_TIMEOUT: ${SFTP_TIMEOUT:-60}
-      DELETE_TIMEOUT: ${DELETE_TIMEOUT:-120}
     volumes:
       - ./branding:/branding:ro
     depends_on:
@@ -407,7 +380,10 @@ services:
       traefik.http.routers.backend_grafana.service: "backend"
       traefik.http.routers.backend_grafana.tls: "true"
       traefik.http.routers.backend_grafana.priority: "99"
-    healthcheck: *backend-healthcheck
+    # It migrates the database before it answers: the services waiting for it keep waiting, not fail.
+    healthcheck:
+      <<: *backend-healthcheck
+      start_period: 30m
     depends_on:
       redis:
         condition: service_healthy
@@ -545,6 +521,12 @@ services:
     environment:
       <<: *backend-common-env
       GRAFANA_DEFAULT_DASHBOARD_UPDATE_PARALLELISM: 12
+    # The image declares HEALTHCHECK NONE, which `docker compose up --wait` (make update) takes for a failure.
+    healthcheck:
+      test: ["CMD-SHELL", "kill -0 $$(cat /tmp/celerybeat.pid)"]
+      interval: 30s
+      timeout: 3s
+      start_period: 60s
     depends_on:
       backend:
         condition: service_healthy
@@ -645,7 +627,6 @@ networks:
 
 volumes:
   timescaleData: {}
-  explainGuard: {}
   postgresData: {}
   seaweedfsData: {}
   clientsGrafanaData: {}

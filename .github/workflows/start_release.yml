@@ -31,23 +31,6 @@ on:
         description: "cloud-webssh SHA (empty = tip of onprem-release/<prev>)"
         type: string
         required: false
-      changelog_section:
-        description: "CHANGELOG section heading"
-        type: choice
-        required: true
-        default: Changed
-        options:
-          - Added
-          - Changed
-          - Fixed
-      changelog_entry:
-        description: "Single-line CHANGELOG entry in Russian (optional; TODO if empty)"
-        type: string
-        required: false
-      changelog_entry_en:
-        description: "Single-line CHANGELOG entry in English (optional; TODO if empty)"
-        type: string
-        required: false
 
 concurrency:
   group: start-release
@@ -202,13 +185,10 @@ jobs:
             echo "::error::Branch $RELEASE_BRANCH already exists on origin (cloud-on-premise)"; exit 1
           fi
 
-      - name: Create branch, bump VERSION, update CHANGELOGs
+      - name: Create branch, bump VERSION
         env:
           NEW_VERSION: ${{ needs.compute.outputs.new_version }}
           RELEASE_BRANCH: ${{ needs.compute.outputs.release_branch }}
-          CHANGELOG_SECTION: ${{ inputs.changelog_section }}
-          CHANGELOG_ENTRY: ${{ inputs.changelog_entry }}
-          CHANGELOG_ENTRY_EN: ${{ inputs.changelog_entry_en }}
         shell: bash
         run: |
           set -euo pipefail
@@ -218,11 +198,8 @@ jobs:
           # 1. Bump VERSION (no trailing newline — matches existing file).
           printf '%s' "$NEW_VERSION" > VERSION
 
-          # 2. Date the version's section in both CHANGELOGs, or add one.
-          python3 .github/scripts/changelog_section.py
-
-          # 3. Commit and push.
-          git add VERSION CHANGELOG.md CHANGELOG_EN.md
+          # 2. Commit and push.
+          git add VERSION
           git commit -m "Bump version to $NEW_VERSION"
           git push -u origin "$RELEASE_BRANCH"
 
