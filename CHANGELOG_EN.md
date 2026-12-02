@@ -16,6 +16,7 @@ All notable changes to this project are documented in this file.
 
 - A tunnel did not recover after the cloud dropped its connection, and the controller web interface through a tunnel threw the user back to sign-in because of a foreign cookie on the parent domain (for example, Yandex Metrica).
 - Metrics were lost: Telegraf dropped a batch because of an extra tag or a NUL character, and controllers with an agent older than 1.8.1 lost them for about three hours after the MQTT broker on them restarted.
+- A controller with an agent older than 1.4.2, deleted from the cloud and added again, did not get its activation link.
 - The admin panel could not save an organisation with about 480 or more controllers.
 - Controller services stayed after the controller was deleted from the cloud, and the organisation that added it next saw someone else's services. The leftover services are removed during the update.
 - An email change broke the user's Grafana sign-in, and organisations created at the same time left excess Grafana organisations. The excess organisations are removed during the update; the `fix_grafana_logins` command repairs the broken accounts.
