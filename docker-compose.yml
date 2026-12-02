@@ -521,6 +521,12 @@ services:
     environment:
       <<: *backend-common-env
       GRAFANA_DEFAULT_DASHBOARD_UPDATE_PARALLELISM: 12
+    # The image declares HEALTHCHECK NONE, which `docker compose up --wait` (make update) takes for a failure.
+    healthcheck:
+      test: ["CMD-SHELL", "kill -0 $$(cat /tmp/celerybeat.pid)"]
+      interval: 30s
+      timeout: 3s
+      start_period: 60s
     depends_on:
       backend:
         condition: service_healthy
