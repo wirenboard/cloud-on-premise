@@ -21,10 +21,6 @@
 -- The exporter/backup/replicator roles are created for SQL parity but are
 -- unused on-premise (no Prometheus exporter / pgbackrest / Patroni replica).
 
--- The reader limits leaked onto the superuser this runs as; an index build must not hit them.
-SET LOCAL statement_timeout = 0;
-SET LOCAL lock_timeout = 0;
-
 CREATE EXTENSION IF NOT EXISTS timescaledb;
 CREATE EXTENSION IF NOT EXISTS pg_stat_statements;
 CREATE SCHEMA IF NOT EXISTS auth;

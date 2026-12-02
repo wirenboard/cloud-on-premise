@@ -174,7 +174,7 @@ check-running-version:
 	@running="$$(VERSION=$(VERSION) bash scripts/env.sh versions -a)"; \
 	if [ -n "$$running" ] && [ "$$running" != "$(VERSION)" ]; then \
 		printf "$(RED)ERROR: the containers here are %s, the files are %s.$(NC)\n" "$$running" "$(VERSION)"; \
-		printf "$(YELLOW)Run 'make update': it checks the release conditions, backs up the database and switches.$(NC)\n"; \
+		printf "$(YELLOW)Run 'make update' (start a stopped cloud with its own files first): it checks, backs up and switches.$(NC)\n"; \
 		exit 1; \
 	fi
 

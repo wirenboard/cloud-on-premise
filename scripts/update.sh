@@ -132,8 +132,8 @@ fi
 
 say "------ Starting $VERSION: the backend migrates the database first ------" "$NC"
 compose up -d --build --remove-orphans --wait --wait-timeout "$BACKEND_WAIT" ||
-    failed "the containers of $VERSION did not become healthy within $((BACKEND_WAIT / 60)) minutes" \
-        "follow 'docker compose logs -f backend': a migration still running finishes by itself, otherwise fix the cause and run 'make run'"
+    failed "the containers of $VERSION did not become healthy" \
+        "look at 'docker compose logs backend': fix the cause and run 'make run', or roll back"
 "$MAKE" check-metrics-schema
 # The images of the version it updated from; rmi refuses one another container still uses.
 LC_ALL=C comm -23 <(printf '%s\n' "$old_images") <(compose config --images | LC_ALL=C sort -u) | grep . |

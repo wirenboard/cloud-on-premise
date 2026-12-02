@@ -45,6 +45,7 @@ env:
     wbc-tunnel:tunnel
     wbc-tunnel-auth:tunnel
     wbc-webssh:webssh
+    wbc-timescale:timescale
 
 jobs:
   sbom:

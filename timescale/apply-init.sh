@@ -22,6 +22,9 @@ OUT="$(mktemp)"
 # job that skips a run cannot take data with it.
 RETENTION_SAFETY_DAYS=$((METRICS_RETENTION_DAYS + 2))
 
+# Up to 2.1 the reader limits leaked onto the superuser; the extension update and index builds must not hit them.
+export PGOPTIONS="-c statement_timeout=0 -c lock_timeout=0"
+
 # Values land in single-quoted SQL and go through sed: escape the SQL quote, then the
 # sed specials. Otherwise such a password breaks init, and init never runs twice.
 esc() { printf '%s' "$1" | sed -e "s/'/''/g" -e 's![\\/&]!\\&!g'; }

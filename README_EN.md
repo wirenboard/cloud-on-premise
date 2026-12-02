@@ -566,9 +566,9 @@ without git (release files laid out by hand, e.g. with no access to GitHub) is u
 
 > From 2.0.x to 2.1.0, once: `git pull && make update` — the `make update` of 2.0.x does not download files.
 
-While the cloud keeps running, `make update` runs the release's one-off checks (for 2.1.0, logins that differ
-only by letter case); if a check fails, nothing is changed. Then it completes `.env` (`make generate-env`),
-checks the certificates, pulls the images and dumps the main database into
+While the cloud keeps running, `make update` completes `.env` (`make generate-env`), checks the certificates,
+pulls the images, and the backend of the new version checks the data its migrations need (for 2.1.0, logins
+that differ only by letter case): if a check fails, the cloud and the database stay as they were. Then it dumps the main database into
 `backups/pg-update-<running version>-<time>.sql.gz` (the last three of each version are kept; the dumps of
 `make backup` are left alone). Only after that the cloud stops: `make update` removes the containers of the
 previous version, removes duplicate Grafana organisations and starts the new version, waiting until every

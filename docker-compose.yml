@@ -219,6 +219,8 @@ services:
     depends_on:
       timescale:
         condition: service_healthy
+      timescale-init:
+        condition: service_completed_successfully
 
   traefik:
     image: traefik:3.7.16
@@ -391,8 +393,6 @@ services:
         condition: service_healthy
       timescale:
         condition: service_healthy
-      timescale-init:
-        condition: service_completed_successfully
       branding-init:
         condition: service_completed_successfully
 
