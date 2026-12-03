@@ -107,10 +107,10 @@ help:
 	@printf "  generate-env             Generate all secrets and variables (non-destructive)\n"
 	@printf "  run                      Full project launch: generate-env, check-certs, start containers\n"
 	@printf "  run-no-cert-check        Launch without checking TLS certificates (not recommended)\n"
-	@printf "  stop                     Stop containers\n"
+	@printf "  stop                     Stop containers without removing them\n"
 	@printf "  restart                  Restart containers (with cert check)\n"
-	@printf "  update                   Update images, rebuild and start\n"
-	@printf "  upgrade                  1.x -> 2.x upgrade: checks, then backup, stop, migrate, start\n"
+	@printf "  update                   Update the running cloud to the latest release: git pull, checks, images, backup\n"
+	@printf "  upgrade                  1.x -> 2.0.1 upgrade, run from the v2.0.1 files (README, 1.x)\n"
 	@printf "  fix-users                Run migration_doctor (MODE=scan|auto|resolve|dump|apply)\n"
 	@printf "  backup                   Back up PostgreSQL (+ InfluxDB if present) into ./backups\n"
 	@printf "  reload-certs             Apply a renewed TLS certificate (restarts Traefik only)\n"
@@ -158,8 +158,23 @@ check-not-1x:
 		printf "$(RED)ERROR: this installation is still on 1.x%s.$(NC)\n" "$${old_img:+ (running $$old_img)}$${old_env:+ ($$old_env)}"; \
 		printf "$(YELLOW)Starting %s here would migrate the database on image start, and that$(NC)\n" "$(VERSION)"; \
 		printf "$(YELLOW)migration aborts on a 1.x database: the cloud stops and no backup exists.$(NC)\n"; \
-		printf "$(YELLOW)Run 'make upgrade' instead — it backs up, repairs the accounts and$(NC)\n"; \
-		printf "$(YELLOW)migrates in the right order. Afterwards 'make update' works as usual.$(NC)\n"; \
+		printf "$(YELLOW)Upgrade to 2.0.1 with its 'make upgrade' first — it backs up, repairs the accounts$(NC)\n"; \
+		printf "$(YELLOW)and migrates in the right order — then update:$(NC)\n"; \
+		printf "$(YELLOW)  git fetch --tags && git checkout v2.0.1 && make upgrade && git checkout - && make update$(NC)\n"; \
+		exit 1; \
+	fi
+
+#------------------------------------------------------------------------------
+# [ VERSION GUARD ] -----------------------------------------------------------
+
+# After `git pull` the files are newer than the running stack; starting them here
+# would migrate the database with no backup to roll back to.
+.PHONY: check-running-version
+check-running-version:
+	@running="$$(VERSION=$(VERSION) bash scripts/env.sh versions -a)"; \
+	if [ -n "$$running" ] && [ "$$running" != "$(VERSION)" ]; then \
+		printf "$(RED)ERROR: the containers here are %s, the files are %s.$(NC)\n" "$$running" "$(VERSION)"; \
+		printf "$(YELLOW)Run 'make update' (start a stopped cloud with its own files first): it checks, backs up and switches.$(NC)\n"; \
 		exit 1; \
 	fi
 
@@ -437,6 +452,7 @@ run:
 	@printf "\n\n\033[1;37m%s\033[0m\n" "=====================[ LAUNCHING DOCKER COMPOSE ]====================="
 	@$(call require_version)
 	@${MAKE} check-not-1x
+	@${MAKE} check-running-version
 	@${MAKE} generate-env
 	@${MAKE} check-certs
 	@VERSION=$(VERSION) docker compose up -d --build --remove-orphans
@@ -447,6 +463,7 @@ run-no-cert-check:
 	@printf "\n\n\033[1;37m%s\033[0m\n" "=====================[ LAUNCHING DOCKER COMPOSE (NO CERT CHECK) ]====================="
 	@$(call require_version)
 	@${MAKE} check-not-1x
+	@${MAKE} check-running-version
 	@${MAKE} generate-env
 	@${MAKE} check-cert-paths
 	@VERSION=$(VERSION) docker compose up -d --build --remove-orphans
@@ -454,29 +471,25 @@ run-no-cert-check:
 
 .PHONY: update
 update:
-	@printf "\n\n\033[1;37m%s\033[0m\n" "=====================[ UPDATING IMAGES AND RESTARTING CONTAINERS ]====================="
+	@printf "\n\n\033[1;37m%s\033[0m\n" "=====================[ UPDATING ]====================="
 	@$(call require_version)
 	@${MAKE} check-not-1x
-	@${MAKE} generate-env
-	@${MAKE} check-certs
-	@VERSION=$(VERSION) docker compose pull
-	@VERSION=$(VERSION) docker compose down
-	docker image prune -f
-	docker container prune -f
-	@VERSION=$(VERSION) docker compose up -d --build
-	@${MAKE} check-metrics-schema
+	@MAKE="$(MAKE)" bash ./scripts/update.sh
 
 .PHONY: stop
 stop:
 	@printf "\n\n\033[1;37m%s\033[0m\n" "=====================[ STOPPING CONTAINERS ]====================="
 	@$(call require_version)
-	@VERSION=$(VERSION) docker compose down
+	@export VERSION=$(VERSION); docker compose stop && \
+		left="$$(docker compose ps -q --status running)" && \
+		if [ -n "$$left" ]; then docker stop $$left; fi
 
 .PHONY: restart
 restart:
 	@printf "\n\n\033[1;37m%s\033[0m\n" "=====================[ RESTARTING CONTAINERS ]====================="
 	@$(call require_version)
 	@${MAKE} check-not-1x
+	@${MAKE} check-running-version
 	@${MAKE} generate-env
 	@${MAKE} check-certs
 	@export VERSION=$(VERSION); docker compose down --remove-orphans && docker compose up -d --build
