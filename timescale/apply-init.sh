@@ -42,6 +42,9 @@ sed \
 psql -X -tA --username "$POSTGRES_USER" --dbname "$POSTGRES_DB" \
      -c "SELECT datname FROM pg_database WHERE datallowconn" |
 while read -r db; do
+  # Volumes created by the -ha base image carry Toolkit, which the image no longer ships.
+  psql -X -q -v ON_ERROR_STOP=1 --username "$POSTGRES_USER" --dbname "$db" \
+       -c "DROP EXTENSION IF EXISTS timescaledb_toolkit"
   outdated="$(psql -X -tA --username "$POSTGRES_USER" --dbname "$db" -c \
     "SELECT installed_version <> default_version FROM pg_available_extensions WHERE name = 'timescaledb'")"
   if [ "$outdated" = "t" ]; then
