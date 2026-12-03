@@ -1,0 +1,39 @@
+name: Build TimescaleDB image
+
+on:
+  workflow_call:
+    inputs:
+      tag:
+        description: "Image tag, e.g. 2.1.0-testing"
+        type: string
+        required: true
+      ref:
+        description: "Branch to build from"
+        type: string
+        required: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.ref }}
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push wbc-timescale
+        env:
+          IMAGE: ghcr.io/${{ github.repository_owner }}/on-premise/wbc-timescale:${{ inputs.tag }}
+        run: |
+          docker build -t "$IMAGE" timescale
+          docker push "$IMAGE"

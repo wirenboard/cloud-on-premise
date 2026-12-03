@@ -31,23 +31,6 @@ on:
         description: "cloud-webssh SHA (empty = tip of onprem-release/<prev>)"
         type: string
         required: false
-      changelog_section:
-        description: "CHANGELOG section heading"
-        type: choice
-        required: true
-        default: Changed
-        options:
-          - Added
-          - Changed
-          - Fixed
-      changelog_entry:
-        description: "Single-line CHANGELOG entry in Russian (optional; TODO if empty)"
-        type: string
-        required: false
-      changelog_entry_en:
-        description: "Single-line CHANGELOG entry in English (optional; TODO if empty)"
-        type: string
-        required: false
 
 concurrency:
   group: start-release
@@ -202,13 +185,10 @@ jobs:
             echo "::error::Branch $RELEASE_BRANCH already exists on origin (cloud-on-premise)"; exit 1
           fi
 
-      - name: Create branch, bump VERSION, update CHANGELOGs
+      - name: Create branch, bump VERSION
         env:
           NEW_VERSION: ${{ needs.compute.outputs.new_version }}
           RELEASE_BRANCH: ${{ needs.compute.outputs.release_branch }}
-          CHANGELOG_SECTION: ${{ inputs.changelog_section }}
-          CHANGELOG_ENTRY: ${{ inputs.changelog_entry }}
-          CHANGELOG_ENTRY_EN: ${{ inputs.changelog_entry_en }}
         shell: bash
         run: |
           set -euo pipefail
@@ -218,54 +198,8 @@ jobs:
           # 1. Bump VERSION (no trailing newline — matches existing file).
           printf '%s' "$NEW_VERSION" > VERSION
 
-          # 2. Update both CHANGELOGs. Heading map EN -> RU.
-          python3 <<'PY'
-          import os, pathlib, datetime, re
-
-          version  = os.environ["NEW_VERSION"]
-          en_head  = os.environ["CHANGELOG_SECTION"]
-          ru_entry = os.environ.get("CHANGELOG_ENTRY", "").strip()
-          en_entry = os.environ.get("CHANGELOG_ENTRY_EN", "").strip()
-          today    = datetime.date.today().isoformat()
-
-          ru_heading_map = {
-              "Added":   "Добавлено",
-              "Changed": "Изменено",
-              "Fixed":   "Исправлено",
-          }
-          ru_head = ru_heading_map[en_head]
-
-          targets = [
-              ("CHANGELOG.md",    ru_head, ru_entry or "TODO"),
-              ("CHANGELOG_EN.md", en_head, en_entry or "TODO"),
-          ]
-
-          for path_str, heading, entry in targets:
-              p = pathlib.Path(path_str)
-              if not p.exists():
-                  print(f"WARN: {path_str} does not exist — skipping")
-                  continue
-              text = p.read_text(encoding="utf-8")
-
-              section = (
-                  f"## [{version}] - {today}\n\n"
-                  f"### {heading}\n\n"
-                  f"- {entry}\n\n"
-              )
-
-              m = re.search(r"^## \[", text, re.M)
-              if m:
-                  new_text = text[:m.start()] + section + text[m.start():]
-              else:
-                  sep = "" if text.endswith("\n\n") else ("\n" if text.endswith("\n") else "\n\n")
-                  new_text = text + sep + section
-
-              p.write_text(new_text, encoding="utf-8")
-              print(f"==> Updated {path_str}")
-          PY
-
-          # 3. Commit and push.
-          git add VERSION CHANGELOG.md CHANGELOG_EN.md
+          # 2. Commit and push.
+          git add VERSION
           git commit -m "Bump version to $NEW_VERSION"
           git push -u origin "$RELEASE_BRANCH"
 
@@ -298,8 +232,8 @@ jobs:
             echo "### Next steps"
             echo ""
             echo "1. (optional) Push extra commits to \`${RELEASE_BRANCH}\` in any of the 5 repos."
-            echo "2. Run **Build all on-premise images** with \`TARGET=testing\`, \`REF=${RELEASE_BRANCH}\`."
-            echo "3. Run **Deploy to test server** with \`VERSION=${NEW_VERSION}-testing\`, \`BRANCH=${RELEASE_BRANCH}\`."
+            echo "2. Run **Build all on-premise images** with **Use workflow from** = \`${RELEASE_BRANCH}\` and \`TARGET=testing\` (\`REF\` may stay empty). It waits for the four product builds and checks the \`on-premise.version\` label of the backend images."
+            echo "3. Run **Deploy to test server** with \`VERSION=${NEW_VERSION}\`, \`TARGET=testing\`."
             echo "4. Manually verify on the dev server."
             echo "5. Open PR \`${RELEASE_BRANCH}\` → \`main\` in cloud-on-premise and merge — \`make_release.yml\` will retag images and publish the GitHub Release."
           } >> "$GITHUB_STEP_SUMMARY"
