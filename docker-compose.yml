@@ -119,8 +119,6 @@ services:
       - postgresData:/var/lib/postgresql/data
 
   timescale:
-    # timescaledb-ha image, but run as a plain single PostgreSQL instance
-    # (no Patroni / etcd / HAProxy — those are upstream HA-only concerns).
     image: ghcr.io/wirenboard/on-premise/wbc-timescale:${VERSION}
     logging: *default-logging
     restart: always
