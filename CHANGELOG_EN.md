@@ -27,6 +27,7 @@ All notable changes to this project are documented in this file.
 - An email change broke the user's Grafana sign-in, and organisations created at the same time left excess Grafana organisations. The excess organisations are removed during the update; the `fix_grafana_logins` command repairs the broken accounts.
 - The web console did not download or upload files with Cyrillic names.
 - `make update` removed all stopped containers on the server, those of other projects included.
+- The `.env` check demanded `EMAIL_HOST_USER` and `EMAIL_HOST_PASSWORD`, though a mail relay that accepts mail by IP works without them: they may now be left out.
 - Minor issues: the "500 Server error" screen after a backend restart stayed until the page was reloaded, a member of an organisation with required 2FA and no 2FA enabled could not leave it, a double click sent several invitations, controller search broke on special characters, emails called the product Wiren Board Cloud instead of the name set in the admin panel, the onboarding steps were not translated, and the backend log was flooded with license service tracebacks and GeoIP warnings.
 
 ### Changed
