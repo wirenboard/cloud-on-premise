@@ -13,6 +13,8 @@ variable "services" {
     min_healthy      = number
     max_percent      = number
     wait_for_healthy = bool
+    # цели балансировщиков: пусто — сервис наружу не смотрит
+    lb = list(object({ target_group_arn = string, container_name = string, container_port = number }))
   }))
 }
 variable "cluster" { type = string }
@@ -29,11 +31,22 @@ resource "aws_ecs_service" "this" {
   deployment_minimum_healthy_percent = each.value.min_healthy
   deployment_maximum_percent         = each.value.max_percent
   wait_for_steady_state              = each.value.wait_for_healthy
+  # пока задача разогревается (миграции backend), ALB не должен её убивать по healthcheck
+  health_check_grace_period_seconds = length(each.value.lb) == 0 ? null : 120
 
   network_configuration {
     subnets          = var.subnets
     security_groups  = var.security_groups
     assign_public_ip = true
+  }
+
+  dynamic "load_balancer" {
+    for_each = each.value.lb
+    content {
+      target_group_arn = load_balancer.value.target_group_arn
+      container_name   = load_balancer.value.container_name
+      container_port   = load_balancer.value.container_port
+    }
   }
 
   dynamic "service_registries" {

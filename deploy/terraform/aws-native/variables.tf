@@ -88,3 +88,34 @@ variable "extra_env" {
   type        = map(string)
   default     = {}
 }
+
+variable "route53_zone_id" {
+  description = "Зона Route 53 с доменом. Пусто — записи DNS и проверку ACM делаете вручную (см. output dns_records_manual)."
+  type        = string
+  default     = ""
+}
+
+variable "certificate_arn" {
+  description = "Готовый ACM-сертификат для ALB (домен, *.домен, *.ssh/http/apps.домен). Пусто — модуль заказывает свой."
+  type        = string
+  default     = ""
+}
+
+variable "agent_tls_cert_pem" {
+  description = "Цепочка сертификата для agent.<домен> (Traefik за NLB). Пусто — самоподписанный (контроллеры его не примут)."
+  type        = string
+  default     = ""
+  sensitive   = true
+}
+
+variable "agent_tls_key_pem" {
+  type      = string
+  default   = ""
+  sensitive = true
+}
+
+variable "agent_allowed_cidrs" {
+  description = "Кто может подключаться к agent.<домен>:443 (NLB, mTLS проверяет Traefik)."
+  type        = list(string)
+  default     = ["0.0.0.0/0"]
+}

@@ -148,6 +148,9 @@ resource "aws_secretsmanager_secret_version" "app" {
     # как Makefile: точки домена экранированы для HostRegexp
     TUNNEL_DASHBOARD_URL  = "http://admin:${random_password.tunnel_dashboard.result}@tunnel.${local.ns}:7501"
     ABSOLUTE_SERVER_REGEX = replace(var.domain, ".", "\\.")
-    DATABASE_URL          = "postgres://${var.db_username}:${random_password.db.result}@${aws_db_instance.this.address}:${aws_db_instance.this.port}/${var.db_name}"
+    # серверный сертификат Traefik для agent.* (NLB пропускает TLS насквозь, ACM-сертификат туда не выдать)
+    AGENT_TLS_CERT = local.agent_tls_cert
+    AGENT_TLS_KEY  = local.agent_tls_key
+    DATABASE_URL   = "postgres://${var.db_username}:${random_password.db.result}@${aws_db_instance.this.address}:${aws_db_instance.this.port}/${var.db_name}"
   })
 }

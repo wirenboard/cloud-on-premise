@@ -135,3 +135,22 @@ resource "aws_vpc_security_group_ingress_rule" "cache_from_app" {
   from_port                    = 6379
   to_port                      = 6379
 }
+
+# Traefik агентского входа: клиенты (NLB сохраняет адрес) и проверки здоровья NLB (из адресов VPC).
+resource "aws_vpc_security_group_ingress_rule" "app_agent" {
+  for_each          = toset(var.agent_allowed_cidrs)
+  security_group_id = aws_security_group.app.id
+  ip_protocol       = "tcp"
+  from_port         = 443
+  to_port           = 443
+  cidr_ipv4         = each.value
+}
+
+resource "aws_vpc_security_group_ingress_rule" "app_nlb_health" {
+  for_each          = toset(["443", tostring(var.tunnel_port)])
+  security_group_id = aws_security_group.app.id
+  ip_protocol       = "tcp"
+  from_port         = tonumber(each.value)
+  to_port           = tonumber(each.value)
+  cidr_ipv4         = var.vpc_cidr
+}

@@ -142,6 +142,27 @@ locals {
       secrets = { FRP_AUTH_TOKEN = "TUNNEL_AUTH_TOKEN", FRP_DASHBOARD_PASSWORD = "TUNNEL_DASHBOARD_PASSWORD" }
       health  = null
     }
+    # Traefik только для agent.*: NLB отдаёт TCP 443 насквозь, mTLS (check-ca) проверяет он, как в compose (Q7.5d).
+    "agent-proxy" = {
+      image_full = "traefik:3.6.2", image = null, cpu = 256, memory = 512, port = null,
+      env = {
+        DYN_CONF = local.agent_traefik_conf
+        CA_PEM   = file("${path.module}/../../../traefik/WirenBoard_Root_CA.crt")
+      }
+      secrets = { AGENT_TLS_CERT = "AGENT_TLS_CERT", AGENT_TLS_KEY = "AGENT_TLS_KEY" }
+      health  = null
+      entry   = ["/bin/sh", "-c"]
+      cmd = [join(" ", [
+        "mkdir -p /dyn /certs",
+        "&& printf '%s\\n' \"$DYN_CONF\" > /dyn/dyn.toml",
+        "&& printf '%s\\n' \"$CA_PEM\" > /certs/ca.crt",
+        "&& printf '%s\\n' \"$AGENT_TLS_CERT\" > /certs/fullchain.pem",
+        "&& printf '%s\\n' \"$AGENT_TLS_KEY\" > /certs/privkey.pem",
+        "&& exec traefik --entrypoints.websecure.address=:443",
+        "--entrypoints.websecure.transport.respondingTimeouts.readTimeout=3600s",
+        "--providers.file.directory=/dyn --log.level=INFO --accesslog=false",
+      ])]
+    }
     "tunnel-auth" = {
       image = "wbc-tunnel-auth", cpu = 256, memory = 512, port = 8000,
       env = {
@@ -261,7 +282,7 @@ resource "aws_ecs_task_definition" "this" {
   }
   container_definitions = jsonencode([merge({
     name         = each.key
-    image        = "${local.image}/${each.value.image}:${var.onprem_version}"
+    image        = try(each.value.image_full, null) != null ? each.value.image_full : "${local.image}/${each.value.image}:${var.onprem_version}"
     essential    = true
     environment  = [for k, v in each.value.env : { name = k, value = v }]
     secrets      = [for k, v in each.value.secrets : { name = k, valueFrom = "${aws_secretsmanager_secret.app.arn}:${v}::" }]
@@ -285,7 +306,7 @@ resource "aws_ecs_task_definition" "this" {
 locals {
   tier = {
     backend   = 0, "tunnel-webhooks-backend" = 1, "agent-backend" = 1, worker = 1, "worker-email" = 1,
-    scheduler = 1, frontend = 1, tunnel = 2, webssh = 2, "tunnel-auth" = 2,
+    scheduler = 1, frontend = 1, "agent-proxy" = 1, tunnel = 2, webssh = 2, "tunnel-auth" = 2,
   }
   svc = { for k, v in local.services : k => {
     task_definition  = aws_ecs_task_definition.this[k].arn
@@ -293,6 +314,7 @@ locals {
     min_healthy      = k == "scheduler" ? 0 : 100 # celery beat — ровно один: старый останавливается до нового
     max_percent      = k == "scheduler" ? 100 : 200
     wait_for_healthy = contains(["backend", "tunnel-webhooks-backend"], k)
+    lb               = lookup(local.lb_targets, k, [])
   } }
 }
 
@@ -302,7 +324,7 @@ module "tier0" {
   cluster         = aws_ecs_cluster.this.id
   subnets         = aws_subnet.public[*].id
   security_groups = [aws_security_group.app.id]
-  depends_on      = [aws_db_instance.this, aws_elasticache_cluster.this, aws_secretsmanager_secret_version.app, aws_iam_role_policy.execution_secrets, aws_iam_role_policy_attachment.execution, aws_iam_role_policy_attachment.task_media]
+  depends_on      = [aws_db_instance.this, aws_elasticache_cluster.this, aws_secretsmanager_secret_version.app, aws_iam_role_policy.execution_secrets, aws_iam_role_policy_attachment.execution, aws_iam_role_policy_attachment.task_media, aws_lb_listener.alb, aws_lb_listener.nlb]
 }
 
 module "tier1" {
@@ -311,7 +333,7 @@ module "tier1" {
   cluster         = aws_ecs_cluster.this.id
   subnets         = aws_subnet.public[*].id
   security_groups = [aws_security_group.app.id]
-  depends_on      = [module.tier0]
+  depends_on      = [module.tier0, aws_lb_listener.alb, aws_lb_listener.nlb]
 }
 
 module "tier2" {
@@ -320,5 +342,5 @@ module "tier2" {
   cluster         = aws_ecs_cluster.this.id
   subnets         = aws_subnet.public[*].id
   security_groups = [aws_security_group.app.id]
-  depends_on      = [module.tier1]
+  depends_on      = [module.tier1, aws_lb_listener.alb, aws_lb_listener.nlb]
 }
