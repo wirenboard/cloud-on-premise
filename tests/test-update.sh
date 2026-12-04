@@ -1,0 +1,107 @@
+#!/usr/bin/env bash
+# make update and the version guard against a stub docker: what they refuse, and that no refusal stops the cloud.
+set -uo pipefail
+
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+WORK="$(mktemp -d)"
+trap 'rm -rf "$WORK"' EXIT
+failures=0
+
+check() {
+    if [ "$2" -eq 0 ]; then printf "  ok   %s\n" "$1"
+    else printf "  FAIL %s\n" "$1"; failures=$((failures + 1)); fi
+}
+
+mkdir -p "$WORK/bin"
+cat > "$WORK/bin/docker" <<'STUB'
+#!/usr/bin/env bash
+echo "docker $*" >> "$STUB_LOG"
+images() { for v in $1; do printf 'ghcr.io/wirenboard/on-premise/wbc-backend:%s\n' "$v"; done; }
+[ "$1" = info ] && exit 0
+[ "$1" = volume ] && { [ -n "${STUB_VOLUME:-}" ] && echo "$STUB_VOLUME"; exit 0; }
+[ "$1" = compose ] || exit 0
+shift
+case "$*" in
+    "version --short") echo "${STUB_COMPOSE:-2.29.7}" ;;
+    "config -q") ;;
+    "config --images") images "$STUB_FILES" ;;
+    config) echo "name: test" ;;
+    ps*"--status running"*) images "${STUB_RUNNING:-}" ;;
+    ps*) images "${STUB_ALL-${STUB_RUNNING:-}}" ;;
+    pull*) exit "${STUB_PULL_RC:-0}" ;;
+    *preflight*) exit "${STUB_PREFLIGHT_RC:-0}" ;;
+esac
+exit 0
+STUB
+cat > "$WORK/bin/make-stub" <<'STUB'
+#!/usr/bin/env bash
+echo "make $*" >> "$STUB_LOG"
+if [ "$1" = backup ] && [ -z "${STUB_NO_DUMP:-}" ]; then
+    mkdir -p backups && echo dump > "backups/pg-$BACKUP_TS.sql.gz"
+fi
+exit 0
+STUB
+chmod +x "$WORK/bin/docker" "$WORK/bin/make-stub"
+export PATH="$WORK/bin:$PATH" STUB_LOG="$WORK/calls"
+
+setup() { # files version
+    rm -rf "$WORK/case"; mkdir -p "$WORK/case/scripts"
+    cp "$ROOT/Makefile" "$ROOT/.env.example" "$WORK/case/"
+    cp "$ROOT/scripts/env.sh" "$ROOT/scripts/update.sh" "$WORK/case/scripts/"
+    echo "$1" > "$WORK/case/VERSION"
+    cd "$WORK/case" || exit 1
+    : > "$STUB_LOG"
+    export STUB_FILES="$1"
+    unset STUB_RUNNING STUB_ALL STUB_VOLUME STUB_COMPOSE STUB_PULL_RC STUB_PREFLIGHT_RC STUB_NO_DUMP
+}
+
+update() { out="$(UPDATE_FILES_PULLED=1 MAKE=make-stub bash scripts/update.sh 2>&1)"; rc=$?; }
+guard() { out="$(make check-running-version 2>&1)"; rc=$?; }
+said() { printf '%s' "$out" | grep -q -- "$1"; }
+stopped() { grep -q "compose down" "$STUB_LOG"; }
+
+echo "the version guard of make run and make restart"
+setup 2.1.0; export STUB_RUNNING=2.0.1; guard
+check "refuses containers of another version" "$([ $rc -ne 0 ] && said "the containers here are 2.0.1"; echo $?)"
+setup 2.1.0; export STUB_RUNNING=2.1.0; guard
+check "passes containers of this version" "$rc"
+setup 2.1.0; guard
+check "passes a new installation" "$rc"
+setup 2.1.0; export STUB_VOLUME=test_postgresData; guard
+check "refuses a database volume no version is recorded for" "$([ $rc -ne 0 ] && said "unknown version"; echo $?)"
+setup 2.1.0; export STUB_VOLUME=test_postgresData; mkdir -p backups; echo 2.0.9 > backups/.cloud-version; guard
+check "refuses a volume another version last ran" "$([ $rc -ne 0 ] && said "it last ran 2.0.9"; echo $?)"
+setup 2.1.0; export STUB_VOLUME=test_postgresData; mkdir -p backups; echo 2.1.0 > backups/.cloud-version; guard
+check "passes a volume this version last ran" "$rc"
+setup 2.1.0; export STUB_COMPOSE=2.20.3; guard
+check "refuses Docker Compose older than 2.21" "$([ $rc -ne 0 ] && said "older than 2.21.0"; echo $?)"
+
+echo
+echo "make update refuses before it stops anything"
+setup 2.1.0; update
+check "a cloud that is not running" "$([ $rc -ne 0 ] && said "not running" && ! stopped; echo $?)"
+setup 2.1.0; export STUB_RUNNING=2.2.0; update
+check "a cloud newer than the files" "$([ $rc -ne 0 ] && said "newer than these files" && ! stopped; echo $?)"
+setup 2.1.0; export STUB_RUNNING="2.0.1 2.1.0"; update
+check "containers of several versions" "$([ $rc -ne 0 ] && said "several versions" && ! stopped; echo $?)"
+setup 2.1.0; export STUB_RUNNING=2.0.1 STUB_COMPOSE=2.16.0; update
+check "Docker Compose older than 2.21" "$([ $rc -ne 0 ] && said "older than 2.21.0" && ! stopped; echo $?)"
+setup 2.1.0; export STUB_RUNNING=2.0.1 STUB_PULL_RC=1; update
+check "images that did not pull" "$([ $rc -ne 0 ] && said "could not pull" && ! stopped; echo $?)"
+setup 2.1.0; export STUB_RUNNING=2.0.1 STUB_PREFLIGHT_RC=1; update
+check "a failed preflight" "$([ $rc -ne 0 ] && said "preflight check did not pass" && ! stopped; echo $?)"
+setup 2.1.0; export STUB_RUNNING=2.0.1 STUB_NO_DUMP=1; update
+check "a dump that was not written" "$([ $rc -ne 0 ] && said "dump was not written" && ! stopped; echo $?)"
+
+echo
+echo "and switches a running cloud"
+setup 2.1.0; export STUB_RUNNING=2.0.1; update
+check "the update goes through" "$([ $rc -eq 0 ] && said "The cloud runs 2.1.0"; echo $?)"
+check "the dump is named after the running version" "$(ls backups/pg-update-2.0.1-*.sql.gz >/dev/null 2>&1; echo $?)"
+order="$(grep -oE "make backup|compose down|make record-version|compose up -d --build" "$STUB_LOG" | tr '\n' ,)"
+check "dump, stop, version record, start — in that order" \
+    "$([ "$order" = "make backup,compose down,make record-version,compose up -d --build," ]; echo $?)"
+
+echo
+if [ "$failures" -ne 0 ]; then echo "FAILED: $failures check(s)"; exit 1; fi
+echo "all checks passed"

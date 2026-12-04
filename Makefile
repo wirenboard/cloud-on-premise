@@ -24,6 +24,7 @@ ENV_GET        = $(shell bash scripts/env.sh get $(1) $(ENV_FILE))
 # Both defined once and shared with the scripts: the marker name lives in env.sh,
 # and these are the variables whose presence still marks a 1.x configuration.
 UPGRADE_MARKER := $(shell bash scripts/env.sh marker)
+VERSION_RECORD := $(shell bash scripts/env.sh record)
 LEGACY_VARS    := INFLUXDB_TOKEN ADMIN_USERNAME EMAIL_PROTOCOL
 LEGACY_RE      := ^[[:space:]]*($(shell printf '%s' "$(LEGACY_VARS)" | tr ' ' '|'))=
 
@@ -145,8 +146,8 @@ print-allow-empty-vars:
 check-not-1x:
 	@if [ -f "$(UPGRADE_MARKER)" ]; then \
 		printf "$(RED)ERROR: an upgrade is unfinished — the configuration is already 2.x while the database may not be.$(NC)\n"; \
-		printf "$(YELLOW)Starting the stack now would migrate on top of that. Finish the upgrade instead:$(NC)\n"; \
-		printf "$(YELLOW)  make fix-users MODE=scan   see what stopped it\n  make upgrade               run it again$(NC)\n"; \
+		printf "$(YELLOW)Starting the stack now would migrate on top of that. Finish the upgrade with the v2.0.1 files:$(NC)\n"; \
+		printf "$(YELLOW)  git checkout v2.0.1\n  make fix-users MODE=scan   see what stopped it\n  make upgrade               run it again$(NC)\n"; \
 		printf "$(YELLOW)To go back instead, follow the rollback in migration/RELEASE_NOTES_2.0.md — it clears this state.$(NC)\n"; \
 		exit 1; \
 	fi
@@ -171,12 +172,26 @@ check-not-1x:
 # would migrate the database with no backup to roll back to.
 .PHONY: check-running-version
 check-running-version:
+	@bash scripts/env.sh compose-check
 	@running="$$(VERSION=$(VERSION) bash scripts/env.sh versions -a)"; \
 	if [ -n "$$running" ] && [ "$$running" != "$(VERSION)" ]; then \
 		printf "$(RED)ERROR: the containers here are %s, the files are %s.$(NC)\n" "$$running" "$(VERSION)"; \
 		printf "$(YELLOW)Run 'make update' (start a stopped cloud with its own files first): it checks, backs up and switches.$(NC)\n"; \
 		exit 1; \
+	fi; \
+	recorded="$$(cat $(VERSION_RECORD) 2>/dev/null)"; \
+	if [ -z "$$running" ] && [ "$$recorded" != "$(VERSION)" ] && \
+	   [ -n "$$(VERSION=$(VERSION) bash scripts/env.sh db-volume)" ]; then \
+		printf "$(RED)ERROR: there are no containers, but the database volume is here; it last ran %s, the files are %s.$(NC)\n" "$${recorded:-an unknown version (2.0.x or older)}" "$(VERSION)"; \
+		printf "$(YELLOW)Start the version it ran with its own files, return to these and update:$(NC)\n"; \
+		printf "$(YELLOW)  git checkout v<that version> && make run && git checkout - && make update$(NC)\n"; \
+		printf "$(YELLOW)If the volume already holds %s data: echo %s > %s$(NC)\n" "$(VERSION)" "$(VERSION)" "$(VERSION_RECORD)"; \
+		exit 1; \
 	fi
+
+.PHONY: record-version
+record-version:
+	@mkdir -p "$(dir $(VERSION_RECORD))" && printf '%s\n' "$(VERSION)" > "$(VERSION_RECORD)"
 
 #------------------------------------------------------------------------------
 # [ TESTS ] -------------------------------------------------------------------
@@ -187,6 +202,8 @@ check-running-version:
 test:
 	@printf "\n\n\033[1;37m%s\033[0m\n" "=====================[ TESTS ]====================="
 	@bash tests/test-check-env.sh
+	@printf "\n"
+	@bash tests/test-update.sh
 	@printf "\n"
 	@bash migration/tests/test-migrate-env.sh
 	@printf "\n"
@@ -455,6 +472,7 @@ run:
 	@${MAKE} check-running-version
 	@${MAKE} generate-env
 	@${MAKE} check-certs
+	@${MAKE} record-version
 	@VERSION=$(VERSION) docker compose up -d --build --remove-orphans
 	@${MAKE} check-metrics-schema
 
@@ -466,6 +484,7 @@ run-no-cert-check:
 	@${MAKE} check-running-version
 	@${MAKE} generate-env
 	@${MAKE} check-cert-paths
+	@${MAKE} record-version
 	@VERSION=$(VERSION) docker compose up -d --build --remove-orphans
 	@${MAKE} check-metrics-schema
 
@@ -476,6 +495,7 @@ update:
 	@${MAKE} check-not-1x
 	@MAKE="$(MAKE)" bash ./scripts/update.sh
 
+# compose stop leaves running the containers of services this release removed.
 .PHONY: stop
 stop:
 	@printf "\n\n\033[1;37m%s\033[0m\n" "=====================[ STOPPING CONTAINERS ]====================="
@@ -492,6 +512,7 @@ restart:
 	@${MAKE} check-running-version
 	@${MAKE} generate-env
 	@${MAKE} check-certs
+	@${MAKE} record-version
 	@export VERSION=$(VERSION); docker compose down --remove-orphans && docker compose up -d --build
 	@${MAKE} check-metrics-schema
 

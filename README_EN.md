@@ -248,7 +248,7 @@ On an update from 2.0.x, the key from `CARTO_API_KEY` in `.env` moves to the adm
 
 ## 🚀 Application Deployment
 
-> To run the application you will need Docker Compose v2 (check: `docker compose version`).
+> To run the application you will need Docker Compose 2.21 or newer (check: `docker compose version`).
 
 ### 1. Configure Environment Variables
 
@@ -530,7 +530,7 @@ Run all commands from the repo root.
 | `make update`            | Update the running cloud to the latest release: `git pull`, checks, images, database dump, switch, see "Updating" |
 | `make reload-certs`      | Apply a renewed certificate: validate it and restart Traefik only |
 | `make update-geoip`      | Refresh the session geolocation database |
-| `make upgrade`           | 1.x → 2.x upgrade: checks while the cloud runs, then backup, stop, migrate, start |
+| `make upgrade`           | 1.x → 2.0.1 upgrade with the v2.0.1 files: checks while the cloud runs, then backup, stop, migrate, start |
 | `make fix-users MODE=…`  | Run migration_doctor (`scan` / `auto` / `resolve` / `dump` / `apply`) |
 | `make backup`            | Back up PostgreSQL (+ InfluxDB if running) into `./backups`  |
 
@@ -578,8 +578,10 @@ previous version's images are removed: a rollback pulls them again.
 While the server has containers of another version — running or stopped by `make stop` — `make run` and
 `make restart` on the new files refuse and point to `make update`. `make update` updates only a running cloud:
 first start a stopped one with its own files — `git checkout v<version> && make run && git checkout -`. When
-the containers are removed this check does not fire: start the previous version with its own files before
-updating.
+there are no containers but the database volume is left, `make run` and `make restart` refuse until they know
+which version ran on it last: `make run`, `make restart` and `make update` record it from 2.1.0 on. Start a
+2.0.x installation stopped by its `make stop` (which removes the containers) with its own files —
+`git checkout v2.0.1 && make run && git checkout -` — and update it.
 
 **Which versions.** 2.1.0 is updated to from 2.0.0 and 2.0.1. Move a 1.x installation to 2.0.1 first with
 `make upgrade` of that release (the section below).
@@ -589,7 +591,7 @@ TimescaleDB extension on the first start of 2.1.0, and 2.0.1 no longer starts on
 2.0.1, take a snapshot of the server or a copy of the Docker volumes with the cloud stopped before the update.
 To roll back, restore the whole server snapshot or, for a copy of the volumes:
 `docker compose down --remove-orphans`, restore the volumes,
-`git checkout v2.0.1 && make run`.
+`git checkout v2.0.1 && make run`. `make update` removes the 2.0.1 images after a successful update, so a rollback with a copy of the volumes needs the server to reach the image registry.
 
 **From 2.0.1 to 2.1.0.**
 
@@ -622,6 +624,10 @@ make update
 
 `make upgrade` runs its checks while the cloud keeps serving and changes nothing until all of them pass,
 then asks for confirmation and only after that begins the downtime.
+
+If a repeated `make upgrade`, for instance after resolving account conflicts, stops at the free space check,
+the space is taken by the 2.0.1 images the first run pulled. Remove them — the 1.x cloud keeps running — and
+run `make upgrade` again: `docker image prune -a` removes every image on the server that no container uses.
 
 > 📖 Migration conditions, resolving account conflicts, the expected downtime and the rollback
 > procedure are in [`RELEASE_NOTES_2.0_EN.md`](migration/RELEASE_NOTES_2.0_EN.md). Read it **before**
