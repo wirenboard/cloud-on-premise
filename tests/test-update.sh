@@ -18,16 +18,21 @@ cat > "$WORK/bin/docker" <<'STUB'
 echo "docker $*" >> "$STUB_LOG"
 images() { for v in $1; do printf 'ghcr.io/wirenboard/on-premise/wbc-backend:%s\n' "$v"; done; }
 [ "$1" = info ] && exit 0
-[ "$1" = volume ] && { [ -n "${STUB_VOLUME:-}" ] && echo "$STUB_VOLUME"; exit 0; }
+if [ "$1" = volume ]; then
+    case "$*" in *"project=case"*) [ -n "${STUB_VOLUME:-}" ] && echo "$STUB_VOLUME" ;; esac
+    exit 0
+fi
+if [ "$1" = ps ]; then
+    case "$*" in *"project=case"*) ;; *) exit 0 ;; esac
+    case "$2" in -a) images "${STUB_ALL-${STUB_RUNNING:-}}" ;; *) images "${STUB_RUNNING:-}" ;; esac
+    exit 0
+fi
 [ "$1" = compose ] || exit 0
 shift
+[ -n "${STUB_CONFIG_RC:-}" ] && [ "$*" != "version --short" ] && exit 1
 case "$*" in
     "version --short") echo "${STUB_COMPOSE:-2.29.7}" ;;
-    "config -q") ;;
     "config --images") images "$STUB_FILES" ;;
-    config) echo "name: test" ;;
-    ps*"--status running"*) images "${STUB_RUNNING:-}" ;;
-    ps*) images "${STUB_ALL-${STUB_RUNNING:-}}" ;;
     pull*) exit "${STUB_PULL_RC:-0}" ;;
     *preflight*) exit "${STUB_PREFLIGHT_RC:-0}" ;;
 esac
@@ -52,7 +57,7 @@ setup() { # files version
     cd "$WORK/case" || exit 1
     : > "$STUB_LOG"
     export STUB_FILES="$1"
-    unset STUB_RUNNING STUB_ALL STUB_VOLUME STUB_COMPOSE STUB_PULL_RC STUB_PREFLIGHT_RC STUB_NO_DUMP
+    unset STUB_RUNNING STUB_ALL STUB_VOLUME STUB_COMPOSE STUB_PULL_RC STUB_PREFLIGHT_RC STUB_NO_DUMP STUB_CONFIG_RC
 }
 
 update() { out="$(UPDATE_FILES_PULLED=1 MAKE=make-stub bash scripts/update.sh 2>&1)"; rc=$?; }
@@ -73,6 +78,10 @@ setup 2.1.0; export STUB_VOLUME=test_postgresData; mkdir -p backups; echo 2.0.9 
 check "refuses a volume another version last ran" "$([ $rc -ne 0 ] && said "it last ran 2.0.9"; echo $?)"
 setup 2.1.0; export STUB_VOLUME=test_postgresData; mkdir -p backups; echo 2.1.0 > backups/.cloud-version; guard
 check "passes a volume this version last ran" "$rc"
+setup 2.1.0; export STUB_VOLUME=test_postgresData STUB_CONFIG_RC=1; guard
+check "refuses that volume when docker compose cannot read the config" "$([ $rc -ne 0 ] && said "unknown version"; echo $?)"
+setup 2.1.0; export STUB_RUNNING=2.0.1 STUB_CONFIG_RC=1; guard
+check "refuses other containers when docker compose cannot read the config" "$([ $rc -ne 0 ] && said "the containers here are 2.0.1"; echo $?)"
 setup 2.1.0; export STUB_COMPOSE=2.20.3; guard
 check "refuses Docker Compose older than 2.21" "$([ $rc -ne 0 ] && said "older than 2.21.0"; echo $?)"
 

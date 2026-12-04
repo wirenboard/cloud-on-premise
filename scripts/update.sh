@@ -46,7 +46,7 @@ compose config -q || {
     exit 1
 }
 
-running="$(stack_versions --status running)"
+running="$(stack_versions)"
 
 if [ -z "$running" ]; then
     present="$(stack_versions -a)"
