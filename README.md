@@ -2,6 +2,8 @@
 
 
 > ⚠️ Используя этот репозиторий или загружая Docker образы, вы принимаете условия лицензионного соглашения (LICENSE файл).
+>
+> База метрик (образ `wbc-timescale`) содержит TimescaleDB, часть которой распространяется по [Timescale License](https://github.com/timescale/timescaledb/blob/main/tsl/LICENSE-TIMESCALE); по условиям этой лицензии изменять схему базы метрик запрещено.
 
 ---
 

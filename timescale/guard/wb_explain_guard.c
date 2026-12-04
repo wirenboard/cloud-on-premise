@@ -1,5 +1,5 @@
 /*
- * SPDX-License-Identifier: PostgreSQL
+ * SPDX-License-Identifier: LicenseRef-Wirenboard-CloudOnPremise-EULA
  * Forbids EXPLAIN when the session user or the current role is a member of wb_explain_guard.role
  * (views_reader by default) and keeps LOG messages, such as debug_print_plan output, from such sessions.
  * A superuser is not a member by itself; an empty value turns the guard off.

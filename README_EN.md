@@ -1,6 +1,8 @@
 # Wiren Board Cloud On-Premise
 
 > ⚠️ By using this repository or downloading Docker images, you accept the terms of the license agreement (see the LICENSE file).
+>
+> The metrics database (the `wbc-timescale` image) contains TimescaleDB, part of which is distributed under the [Timescale License](https://github.com/timescale/timescaledb/blob/main/tsl/LICENSE-TIMESCALE); under this license, modifying the schema of the metrics database is prohibited.
 
 ---
 
