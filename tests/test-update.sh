@@ -103,6 +103,9 @@ setup 2.1.0; export STUB_RUNNING="2.0.1 2.1.0"; update
 check "containers of several versions" "$([ $rc -ne 0 ] && said "several versions" && ! stopped; echo $?)"
 setup 2.1.0; export STUB_RUNNING=2.0.1 STUB_COMPOSE=2.16.0; update
 check "Docker Compose older than 2.21" "$([ $rc -ne 0 ] && said "older than 2.21.0" && ! stopped; echo $?)"
+setup 2.1.0; export STUB_RUNNING=2.0.1; out="$(UPDATE_MIN_FREE_MB=999999999 UPDATE_FILES_PULLED=1 MAKE=make-stub bash scripts/update.sh 2>&1)"; rc=$?
+check "a disk without room for the new images" \
+    "$([ $rc -ne 0 ] && said "make update' needs 999999999 MB" && ! grep -q "compose pull" "$STUB_LOG" && ! stopped; echo $?)"
 setup 2.1.0; export STUB_RUNNING=2.0.1 STUB_PULL_RC=1; update
 check "images that did not pull" "$([ $rc -ne 0 ] && said "could not pull" && ! stopped; echo $?)"
 setup 2.1.0; export STUB_RUNNING=2.0.1 STUB_PREFLIGHT_FAIL_AT=1; update
