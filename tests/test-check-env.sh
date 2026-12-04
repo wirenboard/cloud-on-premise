@@ -75,6 +75,12 @@ setup
 printf 'ABSOLUTE_SERVER=cloud.example.com\nEMAIL_ENABLED=True\n' > .env
 grep -q "METRICS_RETENTION_DAYS" <<< "$(make check-env 2>&1 || true)"
 check "absent means the default, not an error" "$([ $? -ne 0 ]; echo $?)"
+setup
+printf 'ABSOLUTE_SERVER=cloud.example.com\nEMAIL_ENABLED=True\n' > .env
+out="$(make check-env 2>&1 || true)"
+check "a relay without a login needs no EMAIL_HOST_USER or EMAIL_HOST_PASSWORD" \
+    "$(! printf '%s' "$out" | grep -q "EMAIL_HOST_USER\|EMAIL_HOST_PASSWORD"; echo $?)"
+check "while EMAIL_HOST is still required" "$(printf '%s' "$out" | grep -q "'EMAIL_HOST'"; echo $?)"
 
 echo
 if [ "$failures" -ne 0 ]; then echo "FAILED: $failures check(s)"; exit 1; fi
