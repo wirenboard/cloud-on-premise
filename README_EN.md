@@ -579,29 +579,10 @@ previous version's images are removed: a rollback pulls them again.
 
 While the server has containers of another version — running or stopped by `make stop` — `make run` and
 `make restart` on the new files refuse and point to `make update`. `make update` updates only a running cloud:
-first start a stopped one with its own files — `git checkout v<version> && make run && git checkout -`. When
-there are no containers but the database volume is left, `make run` and `make restart` refuse until they know
-which version ran on it last: `make run`, `make restart` and `make update` record it from 2.1.0 on. Start a
-2.0.x installation stopped by its `make stop` (which removes the containers) with its own files —
-`git checkout v<its version> && make run && git checkout -` — and update it.
+first start a stopped one with its own files — `git checkout v<version> && make run && git checkout -`.
 
-**Which versions.** 2.1.0 is updated to from 2.0.0 and 2.0.1. Move a 1.x installation to 2.0.1 first with
-`make upgrade` of that release (the section below).
-
-**Rolling back.** The dump in `backups/` holds only the main database. The metrics database upgrades the
-TimescaleDB extension on the first start of 2.1.0, and 2.0.1 no longer starts on it. To be able to go back to
-2.0.1, take a snapshot of the server or a copy of the Docker volumes with the cloud stopped before the update.
-To roll back, restore the whole server snapshot or, for a copy of the volumes:
-`docker compose down --remove-orphans`, restore the volumes,
-`rm -f backups/.cloud-version && git checkout v2.0.1 && make run`. `make update` removes the 2.0.1 images after a successful update, so a rollback with a copy of the volumes needs the server to reach the image registry.
-
-**From 2.0.1 to 2.1.0.**
-
-- The MinIO file storage is replaced with SeaweedFS with no data carried over: request diagnostic archives again and remove the old volume by hand — `docker volume rm <project>_minioData`. SeaweedFS runs on a separate docker network `<DOCKER_NET_NAME>_storage`: if the subnet of the main network is set in `docker-compose.override.yml`, set the subnet of this network there too.
-- The map key, the invitation email texts and the branding move from `.env` to the admin panel and are changed there afterwards. Set a map key given only to the frontend through `docker-compose.override.yml` in the admin panel (Settings → Maps).
-- Every user signs in once more; controller web interface and SSH tabs opened through a tunnel need a reload.
-- Backend images are built on Debian 13: if emails stop going out with an SSL error, the mail server uses outdated encryption — update it or change `EMAIL_HOST`.
-- Grafana accounts broken by an email change are fixed with `docker compose exec -w /src backend uv run --no-dev ./manage.py fix_grafana_logins --apply`.
+> 📖 Which versions update to 2.1.0, what changes on the way and how to roll back are in
+> [`RELEASE_NOTES_2.x_EN.md`](migration/RELEASE_NOTES_2.x_EN.md). Read it before updating.
 
 ---
 
@@ -632,7 +613,7 @@ the space is taken by the 2.0.1 images the first run pulled. Remove them — the
 run `make upgrade` again: `docker image prune -a` removes every image on the server that no container uses.
 
 > 📖 Migration conditions, resolving account conflicts, the expected downtime and the rollback
-> procedure are in [`RELEASE_NOTES_2.0_EN.md`](migration/RELEASE_NOTES_2.0_EN.md). Read it **before**
+> procedure are in [`RELEASE_NOTES_2.x_EN.md`](migration/RELEASE_NOTES_2.x_EN.md). Read it **before**
 > starting the upgrade: it also covers what to decide in advance (the metrics retention period,
 > for one).
 
