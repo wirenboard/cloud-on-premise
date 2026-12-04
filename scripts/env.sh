@@ -37,17 +37,22 @@ env_value_raw() {
 env_true()  { case "$(printf '%s' "${1:-}" | tr '[:upper:]' '[:lower:]')" in true|on|ok|y|yes|1) return 0 ;; esac; return 1; }
 env_false() { case "$(printf '%s' "${1:-}" | tr '[:upper:]' '[:lower:]')" in false|off|no|0) return 0 ;; esac; return 1; }
 
+# Named as Compose names it, without reading docker-compose.yml: a config it rejects must not hide the stack.
+compose_project() {
+    local name="${COMPOSE_PROJECT_NAME:-$(env_value COMPOSE_PROJECT_NAME)}"
+    [ -n "$name" ] || name="$(basename "$PWD")"
+    printf '%s' "$name" | tr '[:upper:]' '[:lower:]' | sed -e 's/[^a-z0-9_-]//g' -e 's/^[_-]*//'
+}
+
+# -a: stopped containers too.
 stack_versions() {
-    { VERSION="${VERSION:-}" docker compose ps "$@" --format '{{.Image}}' 2>/dev/null || true; } \
+    { docker ps ${1:+"$1"} --filter "label=com.docker.compose.project=$(compose_project)" --format '{{.Image}}' 2>/dev/null || true; } \
         | sed -nE 's#^.*/on-premise/wbc-[a-z0-9-]+:([0-9]+\.[0-9]+\.[0-9]+.*)$#\1#p' \
         | sort -u | tr '\n' ' ' | sed 's/ $//'
 }
 
 db_volume() {
-    local project
-    project="$(VERSION="${VERSION:-}" docker compose config 2>/dev/null | sed -n 's/^name: //p' | head -1)"
-    [ -n "$project" ] || return 0
-    docker volume ls -q --filter "label=com.docker.compose.project=$project" \
+    docker volume ls -q --filter "label=com.docker.compose.project=$(compose_project)" \
         --filter "label=com.docker.compose.volume=postgresData" 2>/dev/null || true
 }
 
