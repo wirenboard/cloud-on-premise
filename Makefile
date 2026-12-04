@@ -168,8 +168,8 @@ check-not-1x:
 #------------------------------------------------------------------------------
 # [ VERSION GUARD ] -----------------------------------------------------------
 
-# After `git pull` the files are newer than the running stack; starting them here
-# would migrate the database with no backup to roll back to.
+# After `git pull` the files are newer than the stack, running, stopped or left as a bare volume;
+# starting them here would migrate the database with no backup to roll back to.
 .PHONY: check-running-version
 check-running-version:
 	@bash scripts/env.sh compose-check
@@ -182,9 +182,9 @@ check-running-version:
 	recorded="$$(cat $(VERSION_RECORD) 2>/dev/null)"; \
 	if [ -z "$$running" ] && [ "$$recorded" != "$(VERSION)" ] && \
 	   [ -n "$$(VERSION=$(VERSION) bash scripts/env.sh db-volume)" ]; then \
-		printf "$(RED)ERROR: there are no containers, but the database volume is here; it last ran %s, the files are %s.$(NC)\n" "$${recorded:-an unknown version (2.0.x or older)}" "$(VERSION)"; \
+		printf "$(RED)ERROR: there are no containers, but the database volume is here; it last ran %s, the files are %s.$(NC)\n" "$${recorded:-an unknown version}" "$(VERSION)"; \
 		printf "$(YELLOW)Start the version it ran with its own files, return to these and update:$(NC)\n"; \
-		printf "$(YELLOW)  git checkout v<that version> && make run && git checkout - && make update$(NC)\n"; \
+		printf "$(YELLOW)  git checkout v%s && make run && git checkout - && make update$(NC)\n" "$${recorded:-<that version>}"; \
 		printf "$(YELLOW)If the volume already holds %s data: echo %s > %s$(NC)\n" "$(VERSION)" "$(VERSION)" "$(VERSION_RECORD)"; \
 		exit 1; \
 	fi
