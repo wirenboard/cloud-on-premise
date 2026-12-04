@@ -10,6 +10,6 @@ terraform {
 provider "aws" {
   region = var.region
   default_tags {
-    tags = var.tags
+    tags = merge(var.tags, { project = "wb-onprem-tf" })
   }
 }

@@ -17,7 +17,7 @@ variable "domain" {
 variable "onprem_version" {
   description = "Тег образов ghcr.io/wirenboard/on-premise (слой 3)."
   type        = string
-  default     = "latest"
+  default     = "2.0.1"
 }
 
 variable "enable_metrics" {

@@ -24,25 +24,25 @@ resource "aws_db_parameter_group" "pg17" {
 }
 
 resource "aws_db_instance" "this" {
-  identifier                  = var.name
-  engine                      = "postgres"
-  engine_version              = "17"
-  instance_class              = var.db_instance_class
-  allocated_storage           = var.db_allocated_storage
-  storage_type                = "gp3"
-  storage_encrypted           = true
-  db_name                     = var.db_name
-  username                    = var.db_username
-  manage_master_user_password = true # пароль создаёт и хранит Secrets Manager
-  db_subnet_group_name        = aws_db_subnet_group.this.name
-  vpc_security_group_ids      = [aws_security_group.db.id]
-  parameter_group_name        = aws_db_parameter_group.pg17.name
-  publicly_accessible         = false
-  multi_az                    = false
-  backup_retention_period     = 1 # Free plan ограничивает хранение копий
-  skip_final_snapshot         = true
-  deletion_protection         = false
-  apply_immediately           = true
+  identifier              = var.name
+  engine                  = "postgres"
+  engine_version          = "17"
+  instance_class          = var.db_instance_class
+  allocated_storage       = var.db_allocated_storage
+  storage_type            = "gp3"
+  storage_encrypted       = true
+  db_name                 = var.db_name
+  username                = var.db_username
+  password                = random_password.db.result # только буквы/цифры: идёт в URL; автосмену RDS не включаем
+  db_subnet_group_name    = aws_db_subnet_group.this.name
+  vpc_security_group_ids  = [aws_security_group.db.id]
+  parameter_group_name    = aws_db_parameter_group.pg17.name
+  publicly_accessible     = false
+  multi_az                = false
+  backup_retention_period = 1 # минимум для стенда; ограничение плана не проверялось
+  skip_final_snapshot     = true
+  deletion_protection     = false
+  apply_immediately       = true
 }
 
 # --- Redis (брокер celery и кэш; постоянство не нужно, как `--save ""` в compose) ---
@@ -101,6 +101,16 @@ resource "aws_iam_policy" "media_rw" {
 }
 
 # --- Секреты приложения (то, что `make generate-env` кладёт в .env) ---
+resource "random_password" "db" {
+  length  = 32
+  special = false
+}
+
+resource "random_password" "tunnel_auth" {
+  length  = 64
+  special = false
+}
+
 resource "random_password" "secret_key" {
   length  = 50
   special = false
@@ -134,5 +144,9 @@ resource "aws_secretsmanager_secret_version" "app" {
     JWT_PUBLIC_KEY            = tls_private_key.jwt.public_key_pem
     ADMIN_PASSWORD            = random_password.admin.result
     TUNNEL_DASHBOARD_PASSWORD = random_password.tunnel_dashboard.result
+    TUNNEL_AUTH_TOKEN         = random_password.tunnel_auth.result
+    # как Makefile: точки домена экранированы для HostRegexp
+    ABSOLUTE_SERVER_REGEX = replace(var.domain, ".", "\\.")
+    DATABASE_URL          = "postgres://${var.db_username}:${random_password.db.result}@${aws_db_instance.this.address}:${aws_db_instance.this.port}/${var.db_name}"
   })
 }
