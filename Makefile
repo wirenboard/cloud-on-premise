@@ -109,7 +109,7 @@ help:
 	@printf "  stop                     Stop containers without removing them\n"
 	@printf "  restart                  Restart containers (with cert check)\n"
 	@printf "  update                   Update the running cloud to the latest release: git pull, checks, images, backup\n"
-	@printf "  upgrade                  1.x -> 2.0.1 upgrade, run from the v2.0.1 files (README, 1.x)\n"
+	@printf "  upgrade                  1.x -> 2.0.1 upgrade, run from the v2.0.1 files (migration/RELEASE_NOTES_2.x.md)\n"
 	@printf "  fix-users                Run migration_doctor (MODE=scan|auto|resolve|dump|apply)\n"
 	@printf "  backup                   Back up PostgreSQL (+ InfluxDB if present) into ./backups\n"
 	@printf "  reload-certs             Apply a renewed TLS certificate (restarts Traefik only)\n"

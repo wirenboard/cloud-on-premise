@@ -532,7 +532,7 @@ Run all commands from the repo root.
 | `make update`            | Update the running cloud to the latest release: `git pull`, checks, images, database dump, switch, see "Updating" |
 | `make reload-certs`      | Apply a renewed certificate: validate it and restart Traefik only |
 | `make update-geoip`      | Refresh the session geolocation database |
-| `make upgrade`           | 1.x → 2.0.1 upgrade with the v2.0.1 files: checks while the cloud runs, then backup, stop, migrate, start |
+| `make upgrade`           | 1.x → 2.0.1 upgrade with the v2.0.1 files, see `migration/RELEASE_NOTES_2.x_EN.md` |
 | `make fix-users MODE=…`  | Run migration_doctor (`scan` / `auto` / `resolve` / `dump` / `apply`) |
 | `make backup`            | Back up PostgreSQL (+ InfluxDB if running) into `./backups`  |
 
@@ -562,61 +562,14 @@ Update from the installation directory while the cloud is running:
 make update
 ```
 
-`make update` downloads the files of the new release itself (`git pull`) and goes on with them. If the clone
-is on a release tag (`git checkout vX.Y.Z`), there is no `git pull` and the cloud is updated to that tag. A directory
-without git (release files laid out by hand, e.g. with no access to GitHub) is updated to the files in it.
+`make update` downloads the files of the new release, checks the data and dumps the database while the cloud
+keeps running, and only then switches it to the new version; if a check fails, the cloud stays as it was.
 
 > From 2.0.x to 2.1.0, once: `git pull && make update` — the `make update` of 2.0.x does not download files.
+> Move a 1.x installation to 2.0.1 first.
 
-While the cloud keeps running, `make update` completes `.env` (`make generate-env`), checks the certificates,
-pulls the images, and the backend of the new version checks the data its migrations need (for 2.1.0, logins
-that differ only by letter case): if a check fails, the cloud and the database stay as they were. Then it dumps the main database into
-`backups/pg-update-<running version>-<time>.sql.gz` (the last three of each version are kept; the dumps of
-`make backup` are left alone). Only after that the cloud stops: `make update` removes the containers of the
-previous version, removes duplicate Grafana organisations and starts the new version, waiting until every
-service is healthy; the backend gets up to 30 minutes to migrate the database. Once the new version runs, the
-previous version's images are removed: a rollback pulls them again.
-
-While the server has containers of another version — running or stopped by `make stop` — `make run` and
-`make restart` on the new files refuse and point to `make update`. `make update` updates only a running cloud:
-first start a stopped one with its own files — `git checkout v<version> && make run && git checkout -`.
-
-> 📖 Which versions update to 2.1.0, what changes on the way and how to roll back are in
-> [`RELEASE_NOTES_2.x_EN.md`](migration/RELEASE_NOTES_2.x_EN.md). Read it before updating.
-
----
-
-## ⬆️ Upgrading from 1.x to 2.0
-
-Release **2.0** is incompatible with 1.x, but **no user data is deleted** — it is migrated in
-place. The key change: **the email becomes the login** — it is mandatory, unique, and must match
-the account name. The new schema requires this but does not repair the data itself, so the
-database has to be put in order before the migration — that is what `make upgrade` does.
-
-First the installation moves to 2.0.1 with that release's `make upgrade`, then it returns to the branch,
-pulls the files of the new release and is updated to it (see "Updating"):
-
-```bash
-git fetch --tags
-git checkout v2.0.1
-make upgrade
-git checkout -
-git pull
-make update
-```
-
-`make upgrade` runs its checks while the cloud keeps serving and changes nothing until all of them pass,
-then asks for confirmation and only after that begins the downtime.
-
-If a repeated `make upgrade`, for instance after resolving account conflicts, stops at the free space check,
-the space is taken by the 2.0.1 images the first run pulled. Remove them — the 1.x cloud keeps running — and
-run `make upgrade` again: `docker image prune -a` removes every image on the server that no container uses.
-
-> 📖 Migration conditions, resolving account conflicts, the expected downtime and the rollback
-> procedure are in [`RELEASE_NOTES_2.x_EN.md`](migration/RELEASE_NOTES_2.x_EN.md). Read it **before**
-> starting the upgrade: it also covers what to decide in advance (the metrics retention period,
-> for one).
-
+> 📖 How an update goes, which versions update and how to come from 1.x, what changes on the way to 2.1.0
+> and how to roll back are in [`RELEASE_NOTES_2.x_EN.md`](migration/RELEASE_NOTES_2.x_EN.md). Read it before updating.
 
 ---
 
