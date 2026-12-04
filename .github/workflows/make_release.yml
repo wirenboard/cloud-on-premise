@@ -44,15 +44,15 @@ jobs:
     strategy:
       matrix:
         include:
-          - { image: wbc-backend,       repo: cloud-backend }
-          - { image: wbc-worker,        repo: cloud-backend }
-          - { image: wbc-agent-backend, repo: cloud-backend }
-          - { image: wbc-scheduler,     repo: cloud-backend }
-          - { image: wbc-frontend,      repo: cloud-frontend }
-          - { image: wbc-tunnel,        repo: cloud-tunnel }
-          - { image: wbc-tunnel-auth,   repo: cloud-tunnel }
-          - { image: wbc-webssh,        repo: cloud-webssh }
-          - { image: wbc-timescale,     repo: cloud-on-premise }
+          - { image: wbc-backend }
+          - { image: wbc-worker }
+          - { image: wbc-agent-backend }
+          - { image: wbc-scheduler }
+          - { image: wbc-frontend }
+          - { image: wbc-tunnel }
+          - { image: wbc-tunnel-auth }
+          - { image: wbc-webssh }
+          - { image: wbc-timescale }
     steps:
       - name: Log in to GHCR
         uses: docker/login-action@v4
@@ -62,8 +62,6 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Retag and push image ${{ matrix.image }}
-        env:
-          GH_TOKEN: ${{ secrets.GHCR_TOKEN }}
         run: |
           VERSION=${{ needs.read-version.outputs.version }}
           IMAGE=${{ matrix.image }}
