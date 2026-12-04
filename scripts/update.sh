@@ -37,12 +37,16 @@ docker info >/dev/null 2>&1 || {
     say "ERROR: Docker does not answer ('docker info' failed); nothing was changed." "$RED"
     exit 1
 }
+compose_recent || {
+    say "ERROR: Docker Compose $(compose_version) is older than $COMPOSE_MIN, which 'make update' needs; nothing was changed." "$RED"
+    exit 1
+}
 compose config -q || {
     say "ERROR: docker compose cannot read docker-compose.yml with this .env (see above); nothing was changed." "$RED"
     exit 1
 }
 
-running="$(stack_versions --status running)"
+running="$(stack_versions)"
 
 if [ -z "$running" ]; then
     present="$(stack_versions -a)"
@@ -52,6 +56,11 @@ if [ -z "$running" ]; then
     elif [ -n "$present" ]; then
         say "Start the version it ran with its own files, return to these and update:" "$YELLOW"
         say "  git checkout v${present%%-*} && make run && git checkout - && make update" "$YELLOW"
+    elif [ -n "$(db_volume)" ]; then
+        recorded="$(cat "$VERSION_RECORD" 2>/dev/null || true)"
+        say "Its database volume is here without containers; it last ran ${recorded:-an unknown version}." "$YELLOW"
+        say "Start that version with its own files, return to these and update:" "$YELLOW"
+        say "  git checkout v${recorded:-<that version>} && make run && git checkout - && make update" "$YELLOW"
     else
         say "A new installation starts with 'make run'." "$YELLOW"
     fi
@@ -82,11 +91,14 @@ compose pull || {
 }
 
 # The backend of the new version checks the data its migrations need, read-only; migrate repeats it before the first migration.
-say "------ Preflight: the data the $VERSION migrations need ------" "$NC"
-compose run --rm --no-deps backend uv run --no-dev ./manage.py preflight || {
-    say "ERROR: the preflight check did not pass (see above); $running keeps running, nothing was switched." "$RED"
-    exit 1
+preflight() {
+    say "------ Preflight: the data the $VERSION migrations need ------" "$NC"
+    compose run --rm --no-deps backend uv run --no-dev ./manage.py preflight || {
+        say "ERROR: the preflight check did not pass (see above); $running keeps running, nothing was switched." "$RED"
+        exit 1
+    }
 }
+preflight
 
 # Thinned only within one version: make backup dumps and an older version's last dumps stay.
 ts="$(date +%Y%m%d-%H%M%S)"
@@ -107,10 +119,12 @@ failed() {
     say "ERROR: the update to $VERSION stopped: $1." "$RED"
     say "A dump of the database taken before the update: $dump." "$YELLOW"
     say "See 'docker compose logs', fix the cause and ${2:-run 'make update' again};" "$YELLOW"
-    say "how to roll back instead is in the README section \"Обновление\" / \"Updating\"." "$YELLOW"
+    say "how to roll back instead is in the README section \"Обновление\" / \"Updating\"; a rollback removes $VERSION_RECORD." "$YELLOW"
     exit 1
 }
 
+# Users may have signed up while the dump was taken.
+preflight
 old_images="$(compose ps -a --format '{{.Image}}' | LC_ALL=C sort -u || true)"
 compose down --remove-orphans || failed "the old containers did not stop"
 docker image prune -f || true
@@ -125,12 +139,14 @@ if [ "$one_time" = 1 ]; then
         :
     else
         say "WARNING: duplicate Grafana organizations were not removed; the update goes on." "$YELLOW"
-        say "Look at the plan and remove them later:" "$YELLOW"
-        say "  docker compose run --rm backend uv run --no-dev ./manage.py delete_duplicate_grafana_orgs [--apply]" "$YELLOW"
+        say "After the update the plan also lists the organizations two cloud organizations shared:" "$YELLOW"
+        say "look at it before any --apply." "$YELLOW"
+        say "  docker compose run --rm backend uv run --no-dev ./manage.py delete_duplicate_grafana_orgs" "$YELLOW"
     fi
 fi
 
 say "------ Starting $VERSION: the backend migrates the database first ------" "$NC"
+"$MAKE" record-version
 compose up -d --build --remove-orphans --wait --wait-timeout "$BACKEND_WAIT" ||
     failed "the containers of $VERSION did not become healthy" \
         "look at 'docker compose logs backend': fix the cause and run 'make run', or roll back"

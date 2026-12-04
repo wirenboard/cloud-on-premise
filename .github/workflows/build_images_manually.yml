@@ -50,6 +50,9 @@ jobs:
             echo "Error: release images are published and retagged only in ghcr.io, got REGISTRY=$REGISTRY"; exit 1
           fi
           REF="${INPUT_REF:-onprem-release/$VERSION}"
+          if [[ ! "$REF" =~ ^[A-Za-z0-9._/-]+$ ]]; then
+            echo "Error: invalid REF '$REF'"; exit 1
+          fi
           if [[ "$TARGET" == "release" && "$REF" != "onprem-release/$VERSION" ]]; then
             echo "Error: release images of $VERSION are built only from onprem-release/$VERSION, got REF=$REF"; exit 1
           fi

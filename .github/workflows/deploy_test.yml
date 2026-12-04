@@ -111,7 +111,7 @@ jobs:
             echo "${DEPLOY_IMAGE_TAG}" > VERSION
             cat VERSION
 
-            # make update switches only a running cloud; a new or stopped stand starts like a new installation.
+            # make update switches only a running cloud; a new stand or one stopped on this version starts with make run.
             if [ -n "$(VERSION="${DEPLOY_IMAGE_TAG}" docker compose ps -q --status running)" ]; then
               echo "==> [3/4] Running 'make update' (this is what a user runs manually)"
               make update

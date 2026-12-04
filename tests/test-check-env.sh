@@ -77,7 +77,5 @@ grep -q "METRICS_RETENTION_DAYS" <<< "$(make check-env 2>&1 || true)"
 check "absent means the default, not an error" "$([ $? -ne 0 ]; echo $?)"
 
 echo
-
-echo
 if [ "$failures" -ne 0 ]; then echo "FAILED: $failures check(s)"; exit 1; fi
 echo "all checks passed"

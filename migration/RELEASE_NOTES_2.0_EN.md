@@ -143,14 +143,15 @@ git fetch --tags
 git checkout v2.0.1
 make upgrade
 git checkout -
+git pull
 make update
 ```
 
-There is no way around it: while the installation is still on 1.x, `make run`,
+`make upgrade` cannot be skipped: while the installation is still on 1.x, `make run`,
 `make update` and `make restart` refuse to start and point here. Otherwise the 2.0
 images would migrate the database on start — with no backup and no account repair.
 
-It first runs six checks while the cloud keeps serving and **changes nothing** until all six
+`make upgrade` first runs six checks while the cloud keeps serving and **changes nothing** until all six
 pass. You can run it as many times as you like — that is the upgrade rehearsal.
 
 | Check | What it does |
