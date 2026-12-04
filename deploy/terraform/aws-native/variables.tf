@@ -71,3 +71,20 @@ variable "tags" {
   type    = map(string)
   default = { project = "wb-onprem-tf" }
 }
+
+variable "admin_email" {
+  description = "Email администратора (он же логин). По умолчанию admin@<domain>."
+  type        = string
+  default     = null
+}
+
+variable "log_retention_days" {
+  type    = number
+  default = 3
+}
+
+variable "extra_env" {
+  description = "Доп. переменные общего окружения бэкенда (например SMTP: EMAIL_ENABLED=True, EMAIL_HOST, ...)."
+  type        = map(string)
+  default     = {}
+}
