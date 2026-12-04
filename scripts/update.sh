@@ -46,6 +46,18 @@ compose config -q || {
     exit 1
 }
 
+# The images of both versions and the dump are on disk at once; the new images take about 5 GB.
+need_mb="${UPDATE_MIN_FREE_MB:-6000}"
+for dir in . "$(docker info --format '{{.DockerRootDir}}' 2>/dev/null || true)"; do
+    [ -d "$dir" ] || continue
+    free_mb="$(df -Pm "$dir" | awk 'NR==2 {print $4}')"
+    [ "$free_mb" -ge "$need_mb" ] || {
+        say "ERROR: $free_mb MB free on the disk of $dir, 'make update' needs $need_mb MB; nothing was changed." "$RED"
+        say "Free some space, e.g. 'docker image prune -a', and run 'make update' again." "$YELLOW"
+        exit 1
+    }
+done
+
 running="$(stack_versions)"
 
 if [ -z "$running" ]; then
