@@ -144,7 +144,7 @@ locals {
     }
     # Traefik только для agent.*: NLB отдаёт TCP 443 насквозь, mTLS (check-ca) проверяет он, как в compose (Q7.5d).
     "agent-proxy" = {
-      image_full = "traefik:3.6.2", image = null, cpu = 256, memory = 512, port = null,
+      image_full = "traefik:3.6.2", image = null, cpu = 256, memory = 512, port = 443,
       env = {
         DYN_CONF = local.agent_traefik_conf
         CA_PEM   = file("${path.module}/../../../traefik/WirenBoard_Root_CA.crt")
