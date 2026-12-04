@@ -250,7 +250,7 @@ On an update from 2.0.x, the key from `CARTO_API_KEY` in `.env` moves to the adm
 
 ## 🚀 Application Deployment
 
-> To run the application you will need Docker Compose v2 (check: `docker compose version`).
+> To run the application you will need Docker Compose 2.21 or newer (check: `docker compose version`).
 
 ### 1. Configure Environment Variables
 
@@ -527,12 +527,12 @@ Run all commands from the repo root.
 | `make generate-django-secret` | Generate Django SECRET_KEY                              |
 | `make run`               | Full launch cycle (generate-env, cert check, build and start containers) |
 | `make run-no-cert-check` | Same without the TLS certificate check (not recommended)     |
-| `make stop`              | Stop containers                                              |
+| `make stop`              | Stop containers without removing them                        |
 | `make restart`           | Restart containers (with the cert check)                     |
-| `make update`            | Stop containers, update images, rebuild and restart. It also prunes unused images and **every stopped container on the host** — mind that if the server is shared |
+| `make update`            | Update the running cloud to the latest release: `git pull`, checks, images, database dump, switch, see "Updating" |
 | `make reload-certs`      | Apply a renewed certificate: validate it and restart Traefik only |
 | `make update-geoip`      | Refresh the session geolocation database |
-| `make upgrade`           | 1.x → 2.x upgrade: checks while the cloud runs, then backup, stop, migrate, start |
+| `make upgrade`           | 1.x → 2.0.1 upgrade with the v2.0.1 files, see `migration/RELEASE_NOTES_2.x_EN.md` |
 | `make fix-users MODE=…`  | Run migration_doctor (`scan` / `auto` / `resolve` / `dump` / `apply`) |
 | `make backup`            | Back up PostgreSQL (+ InfluxDB if running) into `./backups`  |
 
@@ -542,8 +542,7 @@ Run all commands from the repo root.
 # First launch (environment initialization and container startup)
 make run
 
-# Update the project to the latest state: git pull fetches the new version, make update pulls its images
-git pull
+# Update the cloud to a new release: files, images, switch (see "Updating")
 make update
 
 # Validate environment variables
@@ -555,28 +554,22 @@ make help
 
 ---
 
-## ⬆️ Upgrading from 1.x to 2.0
+## ⬆️ Updating
 
-Release **2.0** is incompatible with 1.x, but **no user data is deleted** — it is migrated in
-place. The key change: **the email becomes the login** — it is mandatory, unique, and must match
-the account name. The new schema requires this but does not repair the data itself, so the
-database has to be put in order before the migration — that is what `make upgrade` does.
-
-The upgrade runs as a single command:
+Update from the installation directory while the cloud is running:
 
 ```bash
-git pull
-make upgrade
+make update
 ```
 
-It runs its checks while the cloud keeps serving and changes nothing until all of them pass,
-then asks for confirmation and only after that begins the downtime.
+`make update` downloads the files of the new release, checks the data and dumps the database while the cloud
+keeps running, and only then switches it to the new version; if a check fails, the cloud stays as it was.
 
-> 📖 Migration conditions, resolving account conflicts, the expected downtime and the rollback
-> procedure are in [`RELEASE_NOTES_2.0_EN.md`](migration/RELEASE_NOTES_2.0_EN.md). Read it **before**
-> starting the upgrade: it also covers what to decide in advance (the metrics retention period,
-> for one).
+> From 2.0.x to 2.1.0, once: `git pull && make update` — the `make update` of 2.0.x does not download files.
+> Move a 1.x installation to 2.0.1 first.
 
+> 📖 How an update goes, which versions update and how to come from 1.x, what changes on the way to 2.1.0
+> and how to roll back are in [`RELEASE_NOTES_2.x_EN.md`](migration/RELEASE_NOTES_2.x_EN.md). Read it before updating.
 
 ---
 

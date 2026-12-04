@@ -10,7 +10,7 @@ ENV_FILE="$ENV_FILE_DEFAULT"
 BACKUP_DIR="backups"
 MIGRATION_DIR="migration"
 VERSION="$(cat VERSION)"
-TS="$(date +%Y%m%d-%H%M%S)"
+TS="${BACKUP_TS:-$(date +%Y%m%d-%H%M%S)}"
 
 RED='\033[0;31m'; GREEN='\033[0;32m'; YELLOW='\033[0;33m'; NC='\033[0m'
 say() { printf "%b%s%b\n" "$2" "$1" "$NC"; }
@@ -291,6 +291,14 @@ confirm() {
 upgrade() {
     local n=0 total=4
     step() { n=$((n + 1)); say "Step $n/$total: $1" "$YELLOW"; }
+
+    # Later releases migrate the database from 2.0.1, not from 1.x.
+    case "$VERSION" in
+        2.0.*) ;;
+        *) say "ERROR: 1.x upgrades to 2.0.1 with its own files; these are $VERSION. Nothing was changed." "$RED"
+           say "  git fetch --tags && git checkout v2.0.1 && make upgrade && git checkout - && make update" "$YELLOW"
+           exit 1 ;;
+    esac
 
     check_upgrade || exit 1
     confirm || exit 0
