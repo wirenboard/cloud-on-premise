@@ -4,6 +4,10 @@ All notable changes to this project are documented in this file.
 
 ## [2.1.0] - 2026-12-01
 
+### License
+
+- The license agreement (`LICENSE`) is extended: the metrics database contains TimescaleDB, part of which is distributed under the Timescale License, and under this license modifying the schema of the metrics database is prohibited. By updating you accept the new edition.
+
 ### Security
 
 - Updated Traefik 3.7.16, Grafana 12.4.14, Redis 7.4.12, PostgreSQL 17.11 and TimescaleDB 2.30.2 in the metrics database, Django 5.2 LTS and dependencies; backend images are built on Debian 13 and without the vulnerable brotli library.
