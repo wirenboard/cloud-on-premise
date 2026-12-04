@@ -103,9 +103,7 @@ services:
       - postgresData:/var/lib/postgresql/data
 
   timescale:
-    # timescaledb-ha image, but run as a plain single PostgreSQL instance
-    # (no Patroni / etcd / HAProxy — those are upstream HA-only concerns).
-    image: timescale/timescaledb-ha:pg17.5-ts2.21.3
+    image: ghcr.io/wirenboard/on-premise/wbc-timescale:${VERSION}
     logging: *default-logging
     restart: always
     environment:
@@ -125,9 +123,6 @@ services:
       TZ: UTC
     volumes:
       - timescaleData:/home/postgres/pgdata
-      # init.sql.tmpl is rendered + applied by 10-apply-init.sh on first init.
-      - ./timescale/10-apply-init.sh:/docker-entrypoint-initdb.d/10-apply-init.sh:ro
-      - ./timescale/init.sql.tmpl:/timescale/init.sql.tmpl:ro
     healthcheck:
       # Over TCP on purpose: during initdb the temporary server listens on the unix
       # socket only, and a socket probe would report healthy while init is still running.
@@ -140,7 +135,7 @@ services:
   # The entrypoint applies init.sql only on a fresh volume, so without this a schema
   # change never reaches an existing installation. Idempotent, one transaction.
   timescale-init:
-    image: timescale/timescaledb-ha:pg17.5-ts2.21.3
+    image: ghcr.io/wirenboard/on-premise/wbc-timescale:${VERSION}
     logging: *default-logging
     restart: "no"
     environment:
@@ -155,16 +150,13 @@ services:
       GRAFANA_TIMESCALE_PASSWORD: ${GRAFANA_TIMESCALE_PASSWORD:-grafana_timescale_password}
       METRICS_RETENTION_DAYS: ${METRICS_RETENTION_DAYS:-30}
       TZ: UTC
-    entrypoint: ["/bin/bash", "/timescale/10-apply-init.sh"]
-    volumes:
-      - ./timescale/10-apply-init.sh:/timescale/10-apply-init.sh:ro
-      - ./timescale/init.sql.tmpl:/timescale/init.sql.tmpl:ro
+    entrypoint: ["/bin/bash", "/timescale/apply-init.sh"]
     depends_on:
       timescale:
         condition: service_healthy
 
   redis:
-    image: redis:7.4.8-alpine
+    image: redis:7.4.12-alpine
     logging: *default-logging
     restart: always
     command: redis-server --save "" --appendonly no
@@ -207,9 +199,11 @@ services:
     depends_on:
       timescale:
         condition: service_healthy
+      timescale-init:
+        condition: service_completed_successfully
 
   traefik:
-    image: traefik:3.6.2
+    image: traefik:3.7.16
     logging: *default-logging
     restart: always
     ports:
@@ -482,7 +476,7 @@ services:
         condition: service_healthy
 
   clients-grafana:
-    image: grafana/grafana:12.2.2
+    image: grafana/grafana:12.4.14
     logging: *default-logging
     restart: always
     environment:
@@ -507,12 +501,23 @@ services:
       <<: *traefik-common
       # Closed as in the cloud: a password changed inside Grafana diverges from the
       # copy the backend keeps, and the user loses the metrics for good.
-      traefik.http.routers.clients_grafana.rule: "Host(`metrics.${ABSOLUTE_SERVER}`) && !PathPrefix(`/grafana-auth`) && !PathPrefix(`/user/password`) && !PathPrefix(`/api/user/password`)"
+      traefik.http.routers.clients_grafana.rule: "Host(`metrics.${ABSOLUTE_SERVER}`) && !PathPrefix(`/grafana-auth`) && !PathRegexp(`(?i)^(/|%2F)+(api(/|%2F)+)?user(/|%2F)+password`) && !PathPrefix(`/metrics`)"
       traefik.http.routers.clients_grafana.entrypoints: "websecure"
       traefik.http.routers.clients_grafana.service: "clients_grafana"
       traefik.http.routers.clients_grafana.tls: "true"
       traefik.http.routers.clients_grafana.priority: "98"
       traefik.http.services.clients_grafana.loadbalancer.server.port: "3000"
+      # Writes only: the buffer holds the whole response, whose size the user sets on the bypassed paths.
+      traefik.http.routers.clients_grafana_write.rule: "Host(`metrics.${ABSOLUTE_SERVER}`) && !PathPrefix(`/grafana-auth`) && !PathRegexp(`(?i)^(/|%2F)+(api(/|%2F)+)?user(/|%2F)+password`) && !PathPrefix(`/metrics`) && !Method(`GET`) && !Method(`HEAD`) && !PathRegexp(`(?i)^(/|%2F)+(apis(/|%2F)+query[.]grafana[.]app|api(/|%2F)+ds(/|%2F)+query|api(/|%2F)+datasources(/|%2F)+.*(proxy|resources)|api(/|%2F)+plugins(/|%2F)+.*resources|api(/|%2F)+plugin-proxy|api(/|%2F)+v1(/|%2F)+(eval|rule(/|%2F)+(test|backtest)))`)"
+      traefik.http.routers.clients_grafana_write.entrypoints: "websecure"
+      traefik.http.routers.clients_grafana_write.service: "clients_grafana"
+      traefik.http.routers.clients_grafana_write.tls: "true"
+      traefik.http.routers.clients_grafana_write.priority: "99"
+      traefik.http.routers.clients_grafana_write.middlewares: "clients_grafana_inflight,clients_grafana_size_limit"
+      traefik.http.middlewares.clients_grafana_inflight.inflightreq.amount: "30"
+      traefik.http.middlewares.clients_grafana_inflight.inflightreq.sourcecriterion.ipstrategy.depth: "0"
+      traefik.http.middlewares.clients_grafana_size_limit.buffering.maxrequestbodybytes: "4194304"
+      traefik.http.middlewares.clients_grafana_size_limit.buffering.maxresponsebodybytes: "16777216"
     healthcheck:
       test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:3000/api/health >/dev/null"]
       interval: 10s
