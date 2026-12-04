@@ -74,6 +74,8 @@ your-domain.com
 *.apps.your-domain.com
 ```
 
+> Only A records (IPv4) are needed. Do not create AAAA records for these names.
+
 These cover the required subdomains:
 
 ```text
@@ -143,7 +145,15 @@ Otherwise, you must obtain a new certificate.
 
 > ⚠️ `make check-certs` validates this list and refuses to start the cloud if a domain is missing. In particular, a certificate without `*.apps.your-domain.com` fails the check.
 
-Place `fullchain.pem` and `privkey.pem` in the `./tls` directory or set the `TLS_CERTS_PATH` environment variable.
+Put `fullchain.pem` and `privkey.pem` into the `./tls` directory or set another directory in `TLS_CERTS_PATH`.
+Certbot saves the certificate to `/etc/letsencrypt/live/your-domain.com/`, which only root can read, so copy the
+files. Run the commands from the cloud directory, which appears at
+[Application Deployment](#-application-deployment):
+
+```bash
+sudo cp /etc/letsencrypt/live/your-domain.com/fullchain.pem /etc/letsencrypt/live/your-domain.com/privkey.pem tls/
+sudo chown "$USER" tls/*.pem
+```
 
 #### Certificate renewal
 
@@ -152,18 +162,19 @@ Let's Encrypt certificates are valid for 90 days. Traefik reads the certificate 
 otherwise the cloud keeps serving the expired certificate even though the new one is already on disk.
 
 Only Traefik has to re-read the certificate, the rest of the stack can keep serving — that is what
-`make reload-certs` does. If the certificate is issued through certbot, put it into its hook and
-renewal stays fully automatic:
+`make reload-certs` does. After every renewal copy the new files into `./tls` (see above) and run:
 
 ```bash
-sudo certbot renew --deploy-hook "cd /path/to/cloud-on-premise && make reload-certs"
+make reload-certs
 ```
 
-Renewing by hand once:
+A certificate issued with `--manual`, as in the [example below](#-manual-wildcard-certificate-setup-example), certbot
+does not renew on its own: every renewal needs new TXT records, that is, issuing it again. certbot renews
+automatically with the DNS plugin of your provider (`certbot-dns-*`); then the renewal hook copies the files and
+applies the certificate:
 
 ```bash
-sudo certbot renew
-make reload-certs
+sudo certbot renew --deploy-hook 'cp "$RENEWED_LINEAGE/fullchain.pem" "$RENEWED_LINEAGE/privkey.pem" /path/to/cloud-on-premise/tls/ && cd /path/to/cloud-on-premise && make reload-certs'
 ```
 
 > The command checks the new certificate first (`make check-certs`) and only then restarts Traefik —
@@ -250,7 +261,16 @@ On an update from 2.0.x, the key from `CARTO_API_KEY` in `.env` moves to the adm
 
 ## 🚀 Application Deployment
 
-> To run the application you will need Docker Compose 2.21 or newer (check: `docker compose version`).
+You need Docker with Docker Compose 2.21 or newer ([installing Docker](https://docs.docker.com/engine/install/),
+check: `docker compose version`) and `make`. Install `make` and download the cloud files:
+
+```bash
+sudo apt install make
+git clone https://github.com/wirenboard/cloud-on-premise.git
+cd cloud-on-premise
+```
+
+Run every command below from this directory.
 
 ### 1. Configure Environment Variables
 
@@ -288,12 +308,6 @@ enough to know the following:
 
 
 ### 2. Automatic Initialization and Launch
-
-Install `make` if it is not already installed:
-
-```bash
-apt install make
-```
 
 Then run:
 
@@ -552,6 +566,9 @@ make check-env
 make help
 ```
 
+> A `docker compose` command run by hand does not know the image version: pass it from the `VERSION` file, e.g.
+> `VERSION=$(cat VERSION) docker compose ps`. Without it compose warns 'The "VERSION" variable is not set'.
+
 ---
 
 ## ⬆️ Updating
@@ -564,6 +581,8 @@ make update
 
 `make update` downloads the files of the new release, checks the data and dumps the database while the cloud
 keeps running, and only then switches it to the new version; if a check fails, the cloud stays as it was.
+During the update the images of both versions and the database dump are on disk at once, so `make update` does not
+start with less than 6 GB free.
 
 > From 2.0.x to 2.1.0, once: `git pull && make update` — the `make update` of 2.0.x does not download files.
 > Move a 1.x installation to 2.0.1 first.
@@ -615,6 +634,10 @@ Value: some_token_1
 ```
 
 Add the record on your DNS server.
+
+For the name `_acme-challenge.your-domain-name.com` Certbot asks for a record twice, with different values: for
+`your-domain-name.com` and for `*.your-domain-name.com`. Add the second value next to the first one instead of
+replacing it; `dig` must show both. That makes five TXT values on four names.
 
 Without closing the terminal, check in another window that the record is live:
 
@@ -684,7 +707,7 @@ Certbot saves the certificate to:
 ### Verify RSA Key
 
 ```bash
-openssl rsa -in /etc/letsencrypt/live/$DOMAIN_NAME/privkey.pem -check -noout
+sudo openssl rsa -in /etc/letsencrypt/live/$DOMAIN_NAME/privkey.pem -check -noout
 ```
 
 ---

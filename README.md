@@ -75,6 +75,8 @@ your-domain.com
 *.apps.your-domain.com
 ```
 
+> Нужны только A-записи (IPv4). Записи AAAA для этих имён не создавайте.
+
 Они покрывают все следующие поддомены необходимые для работы сервиса:
 
 ```text
@@ -145,7 +147,15 @@ your-domain.com
 
 ---
 
-Разместите полученные `fullchain.pem` и `privkey.pem` в `./tls` или настройте переменную окружения `TLS_CERTS_PATH`.
+Положите `fullchain.pem` и `privkey.pem` в каталог `./tls` или укажите другой каталог в `TLS_CERTS_PATH`.
+Certbot сохраняет сертификат в `/etc/letsencrypt/live/your-domain.com/`, а этот каталог доступен только root, поэтому
+файлы нужно скопировать. Команды выполняются из каталога облака, который появится на шаге
+[«Развертывание приложения»](#-развертывание-приложения):
+
+```bash
+sudo cp /etc/letsencrypt/live/your-domain.com/fullchain.pem /etc/letsencrypt/live/your-domain.com/privkey.pem tls/
+sudo chown "$USER" tls/*.pem
+```
 
 #### Продление сертификата
 
@@ -154,18 +164,19 @@ your-domain.com
 облако продолжит отдавать просроченный сертификат, хотя новый уже лежит на диске.
 
 Перечитать сертификат достаточно одному Traefik, весь стек останавливать не нужно — для этого есть
-`make reload-certs`. Если сертификат выпущен через certbot, добавьте её в его хук, и продление
-останется полностью автоматическим:
+`make reload-certs`. После каждого продления скопируйте новые файлы в `./tls` (см. выше) и выполните:
 
 ```bash
-sudo certbot renew --deploy-hook "cd /path/to/cloud-on-premise && make reload-certs"
+make reload-certs
 ```
 
-Разовое продление руками:
+Сертификат, выпущенный с `--manual`, как в [примере ниже](#-пример-ручной-настройки-wildcard-сертификатов), certbot
+сам не продлит: на каждое продление нужно заново создать TXT-записи, то есть повторить выпуск. Продлевать
+автоматически certbot может с DNS-плагином вашего провайдера (`certbot-dns-*`). Тогда хук продления копирует файлы
+и применяет сертификат:
 
 ```bash
-sudo certbot renew
-make reload-certs
+sudo certbot renew --deploy-hook 'cp "$RENEWED_LINEAGE/fullchain.pem" "$RENEWED_LINEAGE/privkey.pem" /path/to/cloud-on-premise/tls/ && cd /path/to/cloud-on-premise && make reload-certs'
 ```
 
 > Команда сначала проверяет новый сертификат (`make check-certs`) и только потом перезапускает
@@ -252,7 +263,16 @@ FOOTER_SITE_LABEL_EN — подпись этой ссылки для англи�
 
 ## 🚀 Развертывание приложения
 
-> Для запуска вам понадобится Docker Compose 2.21 или новее (проверьте: `docker compose version`).
+Понадобятся Docker с Docker Compose 2.21 или новее ([установка Docker](https://docs.docker.com/engine/install/),
+проверка: `docker compose version`) и `make`. Установите `make` и скачайте файлы облака:
+
+```bash
+sudo apt install make
+git clone https://github.com/wirenboard/cloud-on-premise.git
+cd cloud-on-premise
+```
+
+Все команды ниже выполняются из этого каталога.
 
 ### 1. Настройка переменных окружения
 
@@ -288,12 +308,6 @@ nano .env
 
 
 ### 2. Автоматическая инициализация и запуск
-
-Установите пакет `make`, если он ещё не установлен:
-
-```bash
-apt install make
-```
 
 Выполните команду, которая сгенерирует все необходимые секретные ключи и токены и запустит проект:
 
@@ -563,6 +577,10 @@ make check-env
 make help
 ```
 
+> Команды `docker compose`, запущенные вручную, не знают версию образов: передайте её из файла `VERSION`,
+> например `VERSION=$(cat VERSION) docker compose ps`. Без этого compose предупреждает «The "VERSION" variable is
+> not set».
+
 ---
 
 ## ⬆️ Обновление
@@ -575,6 +593,8 @@ make update
 
 `make update` сам скачивает файлы нового выпуска, проверяет данные и делает дамп базы, пока облако работает,
 и только потом переключает его на новую версию; если проверка не пройдена, облако остаётся как было.
+На время обновления на диске лежат образы двух версий и дамп базы, поэтому `make update` не начнёт, если свободно
+меньше 6 ГБ.
 
 > С 2.0.x на 2.1.0 — один раз `git pull && make update`: `make update` версий 2.0.x файлы не скачивает.
 > Установку 1.x сначала переведите на 2.0.1.
@@ -630,6 +650,10 @@ Value: some_token_1
 ```
 
 Добавьте запись в ваш DNS-сервер.
+
+На имя `_acme-challenge.your-domain-name.com` Certbot попросит запись дважды, с разными значениями: для
+`your-domain-name.com` и для `*.your-domain-name.com`. Второе значение добавьте рядом с первым, не заменяя его, и
+`dig` должен показать оба. Всего получится пять TXT-значений на четырёх именах.
 
 Не закрывая окно терминала проверьте в другом окне создана ли запись:
 
@@ -698,7 +722,7 @@ Certbot сохранит сертификат по пути:
 ### Проверка RSA-ключа
 
 ```bash
-openssl rsa -in /etc/letsencrypt/live/$DOMAIN_NAME/privkey.pem -check -noout
+sudo openssl rsa -in /etc/letsencrypt/live/$DOMAIN_NAME/privkey.pem -check -noout
 ```
 
 Должно быть:

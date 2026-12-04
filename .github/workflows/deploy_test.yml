@@ -80,7 +80,7 @@ jobs:
           username: ${{ secrets.TEST_SERVER_USER }}
           key: ${{ secrets.TEST_SERVER_SSH_KEY }}
           port: ${{ secrets.TEST_SERVER_PORT || 22 }}
-          command_timeout: 30m
+          command_timeout: 60m
           envs: DEPLOY_IMAGE_TAG,DEPLOY_BRANCH,PROJECT_PATH,TRIGGERED_BY
           script: |
             set -euo pipefail
@@ -111,8 +111,14 @@ jobs:
             echo "${DEPLOY_IMAGE_TAG}" > VERSION
             cat VERSION
 
-            echo "==> [3/4] Running 'make update' (this is what a user runs manually)"
-            make update
+            # make update switches only a running cloud; a new stand or one stopped on this version starts with make run.
+            if [ -n "$(VERSION="${DEPLOY_IMAGE_TAG}" docker compose ps -q --status running)" ]; then
+              echo "==> [3/4] Running 'make update' (this is what a user runs manually)"
+              make update
+            else
+              echo "==> [3/4] Nothing is running: 'make run'"
+              make run
+            fi
 
             echo "==> [4/4] Showing container status"
             docker compose ps
