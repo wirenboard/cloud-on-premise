@@ -73,7 +73,6 @@ LABEL org.opencontainers.image.source="https://github.com/wirenboard/cloud-on-pr
 LABEL org.opencontainers.image.description="TimescaleDB for Wiren Board Cloud on-premise: the metrics schema and the EXPLAIN guard"
 
 COPY --from=build /build/wb_explain_guard.so /usr/lib/postgresql/${PG_MAJOR}/lib/
-COPY guard/LICENSE /usr/share/doc/wb_explain_guard/LICENSE
 COPY init.sql.tmpl apply-init.sh /timescale/
 COPY apply-init.sh /docker-entrypoint-initdb.d/10-apply-init.sh
 
