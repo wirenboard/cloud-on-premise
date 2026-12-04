@@ -14,7 +14,7 @@ All notable changes to this project are documented in this file.
 
 ### Fixed
 
-- A tunnel did not recover after the cloud dropped its connection, and the controller web interface through a tunnel threw the user back to sign-in because of a foreign cookie on the parent domain (for example, Yandex Metrica).
+- A tunnel did not recover after the cloud dropped its connection, and the controller web interface through a tunnel threw the user back to sign-in because of a foreign cookie on the parent domain.
 - Metrics were lost: Telegraf dropped a batch because of an extra tag or a NUL character, and controllers with an agent older than 1.8.1 lost them for about three hours after the MQTT broker on them restarted.
 - A controller with an agent older than 1.4.2, deleted from the cloud and added again, did not get its activation link.
 - The graphs on the controller page did not move on: they showed the hour before the page was opened, and a loading failure popped up as an error every minute.
