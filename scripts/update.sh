@@ -56,6 +56,11 @@ if [ -z "$running" ]; then
     elif [ -n "$present" ]; then
         say "Start the version it ran with its own files, return to these and update:" "$YELLOW"
         say "  git checkout v${present%%-*} && make run && git checkout - && make update" "$YELLOW"
+    elif [ -n "$(db_volume)" ]; then
+        recorded="$(cat "$VERSION_RECORD" 2>/dev/null || true)"
+        say "Its database volume is here without containers; it last ran ${recorded:-an unknown version}." "$YELLOW"
+        say "Start that version with its own files, return to these and update:" "$YELLOW"
+        say "  git checkout v${recorded:-<that version>} && make run && git checkout - && make update" "$YELLOW"
     else
         say "A new installation starts with 'make run'." "$YELLOW"
     fi
@@ -114,7 +119,7 @@ failed() {
     say "ERROR: the update to $VERSION stopped: $1." "$RED"
     say "A dump of the database taken before the update: $dump." "$YELLOW"
     say "See 'docker compose logs', fix the cause and ${2:-run 'make update' again};" "$YELLOW"
-    say "how to roll back instead is in the README section \"Обновление\" / \"Updating\"." "$YELLOW"
+    say "how to roll back instead is in the README section \"Обновление\" / \"Updating\"; a rollback removes $VERSION_RECORD." "$YELLOW"
     exit 1
 }
 

@@ -581,7 +581,7 @@ first start a stopped one with its own files — `git checkout v<version> && mak
 there are no containers but the database volume is left, `make run` and `make restart` refuse until they know
 which version ran on it last: `make run`, `make restart` and `make update` record it from 2.1.0 on. Start a
 2.0.x installation stopped by its `make stop` (which removes the containers) with its own files —
-`git checkout v2.0.1 && make run && git checkout -` — and update it.
+`git checkout v<its version> && make run && git checkout -` — and update it.
 
 **Which versions.** 2.1.0 is updated to from 2.0.0 and 2.0.1. Move a 1.x installation to 2.0.1 first with
 `make upgrade` of that release (the section below).
@@ -591,7 +591,7 @@ TimescaleDB extension on the first start of 2.1.0, and 2.0.1 no longer starts on
 2.0.1, take a snapshot of the server or a copy of the Docker volumes with the cloud stopped before the update.
 To roll back, restore the whole server snapshot or, for a copy of the volumes:
 `docker compose down --remove-orphans`, restore the volumes,
-`git checkout v2.0.1 && make run`. `make update` removes the 2.0.1 images after a successful update, so a rollback with a copy of the volumes needs the server to reach the image registry.
+`rm -f backups/.cloud-version && git checkout v2.0.1 && make run`. `make update` removes the 2.0.1 images after a successful update, so a rollback with a copy of the volumes needs the server to reach the image registry.
 
 **From 2.0.1 to 2.1.0.**
 

@@ -2,7 +2,7 @@
 # Shared between the upgrade scripts and the Makefile, so that reading .env and
 # naming the upgrade marker happen in exactly one place.
 #
-# Source it, or call it: `bash scripts/env.sh get VAR [FILE]` / `... marker`.
+# Source it, or call it: `bash scripts/env.sh get|getraw VAR [FILE]`, `... marker|record|db-volume|compose-check`, `... versions [-a]`.
 
 ENV_FILE_DEFAULT=".env"
 
@@ -15,7 +15,7 @@ VERSION_RECORD="backups/.cloud-version"
 
 # Older Compose has no `up --wait-timeout` and no Go templates in `ps --format`.
 COMPOSE_MIN="2.21.0"
-compose_version() { docker compose version --short 2>/dev/null | sed 's/^v//'; }
+compose_version() { docker compose version --short 2>/dev/null | sed 's/^v//' | grep . || echo "(not found)"; }
 compose_recent() {
     local v; v="$(compose_version)"
     [ -n "$v" ] && [ "$(printf '%s\n' "$COMPOSE_MIN" "$v" | sort -V | head -1)" = "$COMPOSE_MIN" ]
