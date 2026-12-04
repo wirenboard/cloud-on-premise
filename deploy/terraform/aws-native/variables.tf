@@ -101,6 +101,12 @@ variable "certificate_arn" {
   default     = ""
 }
 
+variable "agent_client_ca_pem" {
+  description = "CA, которой подписаны сертификаты контроллеров (check-ca в agent-proxy). Пусто — корневой CA Wiren Board из репозитория. Для проверки с симулятором — его CA."
+  type        = string
+  default     = ""
+}
+
 variable "agent_tls_cert_pem" {
   description = "Цепочка сертификата для agent.<домен> (Traefik за NLB). Пусто — самоподписанный (контроллеры его не примут)."
   type        = string

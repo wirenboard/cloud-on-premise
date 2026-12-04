@@ -201,6 +201,9 @@ resource "aws_lb" "nlb" {
   name_prefix        = "wbo-"
   load_balancer_type = "network"
   subnets            = aws_subnet.public[*].id
+  # Без этого каждый адрес NLB (по одному на зону) ходит только к целям своей зоны: при одной задаче на порт
+  # половина адресов мертва для каждого порта (найдено на apply, Q7.7c).
+  enable_cross_zone_load_balancing = true
 }
 
 resource "aws_lb_target_group" "nlb" {
