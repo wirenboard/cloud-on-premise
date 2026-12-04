@@ -44,8 +44,6 @@ EMAIL_BOOL_OK := true True TRUE yes Yes YES on On ON 1 y \
 EMAIL_REQUIRED_VARS := \
   EMAIL_HOST \
   EMAIL_PORT \
-  EMAIL_HOST_USER \
-  EMAIL_HOST_PASSWORD \
   EMAIL_NOTIFICATIONS_FROM
 
 REQUIRED_VARS := \
@@ -73,7 +71,7 @@ ifeq ($(EMAIL_DISABLED),0)
 REQUIRED_VARS += $(EMAIL_REQUIRED_VARS)
 endif
 
-# Empty is a legitimate answer here: a relay that takes mail without authentication.
+# Optional and may be empty: a relay that takes mail by IP without authentication.
 ALLOW_EMPTY_VARS := EMAIL_HOST_USER EMAIL_HOST_PASSWORD
 
 # These end up inside credential URLs (DATABASE_URL, GRAFANA_ADMIN_MANAGEMENT_URL).
