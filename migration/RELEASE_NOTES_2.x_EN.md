@@ -1,4 +1,45 @@
-# On-Premise 2.0 — what's new
+# On-Premise 2.x — what's new and how to update
+
+The short list of changes is in [`CHANGELOG_EN.md`](../CHANGELOG_EN.md), the update command in the README, section "Updating".
+Here are the details per release: 2.1 on top, 2.0 below.
+
+---
+
+## 2.1.0
+
+### Which versions
+
+2.1.0 is updated to from 2.0.0 and 2.0.1. Move a 1.x installation to 2.0.1 first with
+`make upgrade` of that release (README, section "Upgrading from 1.x to 2.0").
+
+### A stopped installation and a volume without containers
+
+When
+there are no containers but the database volume is left, `make run` and `make restart` refuse until they know
+which version ran on it last: `make run`, `make restart` and `make update` record it from 2.1.0 on. Start a
+2.0.x installation stopped by its `make stop` (which removes the containers) with its own files —
+`git checkout v<its version> && make run && git checkout -` — and update it.
+
+### Rolling back
+
+The dump in `backups/` holds only the main database. The metrics database upgrades the
+TimescaleDB extension on the first start of 2.1.0, and 2.0.1 no longer starts on it. To be able to go back to
+2.0.1, take a snapshot of the server or a copy of the Docker volumes with the cloud stopped before the update.
+To roll back, restore the whole server snapshot or, for a copy of the volumes:
+`docker compose down --remove-orphans`, restore the volumes,
+`rm -f backups/.cloud-version && git checkout v2.0.1 && make run`. `make update` removes the 2.0.1 images after a successful update, so a rollback with a copy of the volumes needs the server to reach the image registry.
+
+### From 2.0.1 to 2.1.0
+
+- The MinIO file storage is replaced with SeaweedFS with no data carried over: request diagnostic archives again and remove the old volume by hand — `docker volume rm <project>_minioData`. SeaweedFS runs on a separate docker network `<DOCKER_NET_NAME>_storage`: if the subnet of the main network is set in `docker-compose.override.yml`, set the subnet of this network there too.
+- The map key, the invitation email texts and the branding move from `.env` to the admin panel and are changed there afterwards. Set a map key given only to the frontend through `docker-compose.override.yml` in the admin panel (Settings → Maps).
+- Every user signs in once more; controller web interface and SSH tabs opened through a tunnel need a reload.
+- Backend images are built on Debian 13: if emails stop going out with an SSL error, the mail server uses outdated encryption — update it or change `EMAIL_HOST`.
+- Grafana accounts broken by an email change are fixed with `docker compose exec -w /src backend uv run --no-dev ./manage.py fix_grafana_logins --apply`.
+
+---
+
+## On-Premise 2.0 — what's new
 
 A major release: a large sync with the current cloud plus incompatible changes to user
 accounts. **No user data is deleted** — it is migrated in place.
@@ -9,15 +50,15 @@ details and the upgrade procedure. The release includes everything from 1.3.0–
 
 ---
 
-## New features
+### New features
 
-### Grafana dashboards per organization
+#### Grafana dashboards per organization
 A new `clients-grafana` service (Grafana 12.2.2) — separate user dashboards broken down by
 organization. Grafana keeps its own state (dashboards, users, organizations) in the built-in
 SQLite (`/var/lib/grafana`, the `clientsGrafanaData` volume) and reads metrics from
 TimescaleDB as a datasource.
 
-### Metrics on TimescaleDB
+#### Metrics on TimescaleDB
 The metrics store has moved from InfluxDB to **TimescaleDB**. Metrics from controllers are
 now ingested by the **Telegraf** service (HTTPS + mTLS, rate limiting through Traefik). The
 single-node deployment runs one TimescaleDB instance (without the upstream HA stack:
@@ -29,51 +70,51 @@ no Patroni/etcd/HAProxy).
 > upgrade will be empty; the historical data can be restored from the backup separately if
 > needed.
 
-### FRP tunnel webhooks
+#### FRP tunnel webhooks
 A separate backend instance, `tunnel-webhooks-backend`, handles FRP tunnel webhooks (isolated
 from the main application traffic).
 
-### A dedicated queue for email
+#### A dedicated queue for email
 A separate worker for email joins the existing background task queues — messages no longer
 wait behind heavy metrics tasks.
 
-### Controller web services through tunnels
+#### Controller web services through tunnels
 Web interfaces of controller services (Node-RED, for example) are published on
 `<serial>-<port>.apps.<domain>` subdomains — up to 20 services per controller, reachable only
 through cloud authorization. This requires a wildcard DNS record `*.apps.<domain>` and a
 certificate covering that domain: it is part of the mandatory set that `make check-certs`
 verifies (see the README).
 
-### Fast tunnels
+#### Fast tunnels
 A pool of pre-warmed channels to the controller — pages behind a tunnel open noticeably
 faster.
 
-### Session geolocation
+#### Session geolocation
 Country and city in the list of active sessions. Enabled with `GEOIP_ENABLED=True` in `.env`:
 the DB-IP City Lite database (~62 MB) is downloaded automatically on `make run`, after which
 geolocation works without any outbound requests (see the GeoIP section of the README).
 
-### Metrics retention period
+#### Metrics retention period
 A new variable, `METRICS_RETENTION_DAYS` (30 days by default) — how long the controller
 metrics history is kept.
 
 ---
 
-## Incompatible changes
+### Incompatible changes
 
-### Login by email
+#### Login by email
 The email has become the login: **mandatory and unique** (case-insensitively). Accounts
 without an email, or with a login that does not match the email, are no longer allowed.
 The new schema requires this at the database level but does not repair the accounts itself.
 That is why a populated 1.x database has to be put in order **before** the migration — this is
 what `make upgrade` does (see below), and **no data is lost** in the process.
 
-### Registration endpoint
+#### Registration endpoint
 The old `/users-sign-up/` endpoint has been removed (upstream replaced it with
 `/users/registrations/`). The bundled frontend is updated in step, so the registration page
 keeps working for the user.
 
-### `EMAIL_ENABLED` is now mandatory
+#### `EMAIL_ENABLED` is now mandatory
 The stack does not start without an explicit `EMAIL_ENABLED=True` or `EMAIL_ENABLED=False` in
 `.env`. In 1.x an unset variable silently enabled email — now the choice has to be made
 explicitly (otherwise mail could be quietly lost on a half-configured setup). `make upgrade`
@@ -81,7 +122,7 @@ carries the variable over from the old file as is. If it is not there (the `.env
 1.5.0, or the line was deleted), it stays empty and the upgrade stops until you choose `True`
 or `False` explicitly.
 
-### New names for the email variables
+#### New names for the email variables
 `EMAIL_URL` is no longer assembled: the SMTP settings are passed directly under Django's own
 names — `EMAIL_HOST`, `EMAIL_PORT`, `EMAIL_HOST_USER`, `EMAIL_HOST_PASSWORD`,
 `EMAIL_NOTIFICATIONS_FROM`, and `EMAIL_USE_TLS` (port 587) or `EMAIL_USE_SSL` (port 465). The
@@ -89,13 +130,13 @@ names — `EMAIL_HOST`, `EMAIL_PORT`, `EMAIL_HOST_USER`, `EMAIL_HOST_PASSWORD`,
 (`EMAIL_SERVER`, `EMAIL_LOGIN`, `EMAIL_PASSWORD`, `EMAIL_PROTOCOL`) to the new names
 automatically.
 
-### `ADMIN_USERNAME` is no longer set
+#### `ADMIN_USERNAME` is no longer set
 The login is the email, so there is no separate user name: the administrator is created with,
 and signs in by, `ADMIN_EMAIL`.
 
 ---
 
-## Before the upgrade
+### Before the upgrade
 
 You only need to upgrade **if** you are currently running version 1.x — the version is in the
 `VERSION` file and in the footer of the web interface. Before `make upgrade`, make sure that:
@@ -133,7 +174,7 @@ You only need to upgrade **if** you are currently running version 1.x — the ve
 
 ---
 
-## How to upgrade (1.x → 2.0)
+### How to upgrade (1.x → 2.0)
 
 The migration is done by `make upgrade` of release 2.0.1; a 1.x checkout has no such target.
 Then the installation is updated to the latest release:
@@ -205,7 +246,7 @@ it is: the historical metrics are not going anywhere.
 If you enabled `GEOIP_ENABLED=True`, download the database: unlike `make run`, the upgrade does
 not do it — `make update-geoip`.
 
-### Resolving user conflicts
+#### Resolving user conflicts
 
 `migration_doctor` runs inside the still-running backend container (through the Django ORM,
 touching only `username`/`email`) and is idempotent — run it until 0 conflicts remain.
@@ -242,7 +283,7 @@ migration will go through and the 2.0 image will come up.
 > and the database gets a duplicate again. The upgrade will notice and stop — then
 > re-run `make fix-users` and give the re-created `admin` any other address.
 
-### If something goes wrong
+#### If something goes wrong
 
 Until the confirmation is given, the migration has not run and the cloud is working. But by
 that point two changes may already have happened: `.env` has been rebuilt for 2.0 (the previous
@@ -308,7 +349,7 @@ remains only in the `influxData` docker volume, do not delete it.
 
 ---
 
-## Infrastructure changes
+### Infrastructure changes
 
 - **Grafana keeps its own state** (dashboards, users, organizations) in the built-in SQLite and
   reads metrics from TimescaleDB with a separate read-only role — no separate database for
@@ -317,7 +358,7 @@ remains only in the `influxData` docker volume, do not delete it.
   (`BACKEND_APP_PUBLIC_KEY_PATH`) rather than from a PEM-in-an-environment-variable.
 - Redis `6-alpine` → `7.4.8-alpine`.
 
-### Removed
+#### Removed
 - The `BACKEND_APP_PUBLIC_KEY` variable (PEM-in-env) of the tunnel authorizer.
 - The InfluxDB service and the `INFLUXDB_USERNAME` / `INFLUXDB_PASSWORD` / `INFLUXDB_TOKEN`
   variables.
