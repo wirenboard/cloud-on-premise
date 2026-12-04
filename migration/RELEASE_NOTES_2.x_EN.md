@@ -7,10 +7,52 @@ Here are the details per release: 2.1 on top, 2.0 below.
 
 ## 2.1.0
 
+### How an update goes
+
+`make update` downloads the files of the new release itself (`git pull`) and goes on with them. If the clone
+is on a release tag (`git checkout vX.Y.Z`), there is no `git pull` and the cloud is updated to that tag. A directory
+without git (release files laid out by hand, e.g. with no access to GitHub) is updated to the files in it.
+
+While the cloud keeps running, `make update` completes `.env` (`make generate-env`), checks the certificates,
+pulls the images, and the backend of the new version checks the data its migrations need (for 2.1.0, logins
+that differ only by letter case): if a check fails, the cloud and the database stay as they were. Then it dumps the main database into
+`backups/pg-update-<running version>-<time>.sql.gz` (the last three of each version are kept; the dumps of
+`make backup` are left alone). Only after that the cloud stops: `make update` removes the containers of the
+previous version, removes duplicate Grafana organisations and starts the new version, waiting until every
+service is healthy; the backend gets up to 30 minutes to migrate the database. Once the new version runs, the
+previous version's images are removed: a rollback pulls them again.
+
+While the server has containers of another version — running or stopped by `make stop` — `make run` and
+`make restart` on the new files refuse and point to `make update`. `make update` updates only a running cloud:
+first start a stopped one with its own files — `git checkout v<version> && make run && git checkout -`.
+
 ### Which versions
 
 2.1.0 is updated to from 2.0.0 and 2.0.1. Move a 1.x installation to 2.0.1 first with
-`make upgrade` of that release (README, section "Upgrading from 1.x to 2.0").
+`make upgrade` of release 2.0.1 (section "From 1.x" below).
+
+### From 1.x
+
+First the installation moves to 2.0.1 with the `make upgrade` of release 2.0.1, then it returns to the branch,
+pulls the files of the new release and is updated to it (section "How an update goes" above):
+
+```bash
+git fetch --tags
+git checkout v2.0.1
+make upgrade
+git checkout -
+git pull
+make update
+```
+
+`make upgrade` runs its checks while the cloud keeps serving and changes nothing until all of them pass,
+then asks for confirmation and only after that begins the downtime.
+
+If a repeated `make upgrade`, for instance after resolving account conflicts, stops at the free space check,
+the space is taken by the 2.0.1 images the first run pulled. Remove them — the 1.x cloud keeps running — and
+run `make upgrade` again: `docker image prune -a` removes every image on the server that no container uses.
+
+Migration conditions, resolving account conflicts and the rollback are in the section "How to upgrade (1.x → 2.0)" below.
 
 ### A stopped installation and a volume without containers
 
