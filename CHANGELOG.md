@@ -67,7 +67,7 @@
 ## [2.0.0] - 2026-08-20
 
 > Мажорный релиз с несовместимыми изменениями. Порядок обновления —
-> в [`RELEASE_NOTES_2.0.md`](migration/RELEASE_NOTES_2.0.md).
+> в [`RELEASE_NOTES_2.x.md`](migration/RELEASE_NOTES_2.x.md).
 
 ### Добавлено
 

@@ -119,7 +119,7 @@ failed() {
     say "ERROR: the update to $VERSION stopped: $1." "$RED"
     say "A dump of the database taken before the update: $dump." "$YELLOW"
     say "See 'docker compose logs', fix the cause and ${2:-run 'make update' again};" "$YELLOW"
-    say "how to roll back instead is in the README section \"Обновление\" / \"Updating\"; a rollback removes $VERSION_RECORD." "$YELLOW"
+    say "how to roll back instead is in migration/RELEASE_NOTES_2.x.md, section \"Откат\" / \"Rolling back\"; a rollback removes $VERSION_RECORD." "$YELLOW"
     exit 1
 }
 

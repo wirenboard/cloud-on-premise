@@ -54,15 +54,15 @@ mkdir -p backups && : > backups/.upgrade-unfinished
 out="$(make check-not-1x 2>&1)"; rc=$?
 check "an interrupted upgrade blocks the start" "$([ $rc -ne 0 ]; echo $?)"
 check "the message offers to finish it" "$(printf '%s' "$out" | grep -q "make upgrade"; echo $?)"
-check "and points at the rollback" "$(printf '%s' "$out" | grep -q "RELEASE_NOTES_2.0.md"; echo $?)"
+check "and points at the rollback" "$(printf '%s' "$out" | grep -q "RELEASE_NOTES_2.x.md"; echo $?)"
 rm -f backups/.upgrade-unfinished
 check "clearing the marker unblocks it" "$(make check-not-1x >/dev/null 2>&1; echo $?)"
 
 # The rollback documents that removal, or the operator is stuck with the marker.
 check "the rollback clears the marker" \
-  "$(grep -q 'rm -f backups/.upgrade-unfinished' "$ROOT/migration/RELEASE_NOTES_2.0.md"; echo $?)"
+  "$(grep -q 'rm -f backups/.upgrade-unfinished' "$ROOT/migration/RELEASE_NOTES_2.x.md"; echo $?)"
 check "the English rollback too" \
-  "$(grep -q 'rm -f backups/.upgrade-unfinished' "$ROOT/migration/RELEASE_NOTES_2.0_EN.md"; echo $?)"
+  "$(grep -q 'rm -f backups/.upgrade-unfinished' "$ROOT/migration/RELEASE_NOTES_2.x_EN.md"; echo $?)"
 
 # upgrade.sh has to both raise and clear it, or the guard is either dead or permanent.
 check "upgrade.sh raises the marker after the backup" \

@@ -148,7 +148,7 @@ check-not-1x:
 		printf "$(RED)ERROR: an upgrade is unfinished — the configuration is already 2.x while the database may not be.$(NC)\n"; \
 		printf "$(YELLOW)Starting the stack now would migrate on top of that. Finish the upgrade with the v2.0.1 files:$(NC)\n"; \
 		printf "$(YELLOW)  git checkout v2.0.1\n  make fix-users MODE=scan   see what stopped it\n  make upgrade               run it again$(NC)\n"; \
-		printf "$(YELLOW)To go back instead, follow the rollback in migration/RELEASE_NOTES_2.0.md — it clears this state.$(NC)\n"; \
+		printf "$(YELLOW)To go back instead, follow the rollback in migration/RELEASE_NOTES_2.x.md — it clears this state.$(NC)\n"; \
 		exit 1; \
 	fi
 	@old_img="$$(docker ps --format '{{.Image}}' 2>/dev/null | grep -E 'on-premise/wbc-' | sed 's/.*://' | awk -F. '$$1 ~ /^[0-9]+$$/ && $$1 < 2' | sort -u | head -1)"; \
