@@ -37,6 +37,10 @@ docker info >/dev/null 2>&1 || {
     say "ERROR: Docker does not answer ('docker info' failed); nothing was changed." "$RED"
     exit 1
 }
+compose_recent || {
+    say "ERROR: Docker Compose $(compose_version) is older than $COMPOSE_MIN, which 'make update' needs; nothing was changed." "$RED"
+    exit 1
+}
 compose config -q || {
     say "ERROR: docker compose cannot read docker-compose.yml with this .env (see above); nothing was changed." "$RED"
     exit 1
@@ -82,11 +86,14 @@ compose pull || {
 }
 
 # The backend of the new version checks the data its migrations need, read-only; migrate repeats it before the first migration.
-say "------ Preflight: the data the $VERSION migrations need ------" "$NC"
-compose run --rm --no-deps backend uv run --no-dev ./manage.py preflight || {
-    say "ERROR: the preflight check did not pass (see above); $running keeps running, nothing was switched." "$RED"
-    exit 1
+preflight() {
+    say "------ Preflight: the data the $VERSION migrations need ------" "$NC"
+    compose run --rm --no-deps backend uv run --no-dev ./manage.py preflight || {
+        say "ERROR: the preflight check did not pass (see above); $running keeps running, nothing was switched." "$RED"
+        exit 1
+    }
 }
+preflight
 
 # Thinned only within one version: make backup dumps and an older version's last dumps stay.
 ts="$(date +%Y%m%d-%H%M%S)"
@@ -111,6 +118,8 @@ failed() {
     exit 1
 }
 
+# Users may have signed up while the dump was taken.
+preflight
 old_images="$(compose ps -a --format '{{.Image}}' | LC_ALL=C sort -u || true)"
 compose down --remove-orphans || failed "the old containers did not stop"
 docker image prune -f || true
@@ -125,12 +134,14 @@ if [ "$one_time" = 1 ]; then
         :
     else
         say "WARNING: duplicate Grafana organizations were not removed; the update goes on." "$YELLOW"
-        say "Look at the plan and remove them later:" "$YELLOW"
-        say "  docker compose run --rm backend uv run --no-dev ./manage.py delete_duplicate_grafana_orgs [--apply]" "$YELLOW"
+        say "After the update the plan also lists the organizations two cloud organizations shared:" "$YELLOW"
+        say "look at it before any --apply." "$YELLOW"
+        say "  docker compose run --rm backend uv run --no-dev ./manage.py delete_duplicate_grafana_orgs" "$YELLOW"
     fi
 fi
 
 say "------ Starting $VERSION: the backend migrates the database first ------" "$NC"
+"$MAKE" record-version
 compose up -d --build --remove-orphans --wait --wait-timeout "$BACKEND_WAIT" ||
     failed "the containers of $VERSION did not become healthy" \
         "look at 'docker compose logs backend': fix the cause and run 'make run', or roll back"

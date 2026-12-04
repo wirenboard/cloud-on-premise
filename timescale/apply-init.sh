@@ -1,6 +1,6 @@
 #!/bin/bash
 # Renders the TimescaleDB bootstrap template with the credentials from the
-# environment and applies it on first initialisation of the data volume.
+# environment and applies it on a fresh volume and on every start as timescale-init.
 #
 # We keep the SQL in a separate *.tmpl file (not *.sql) so the standard
 # docker-entrypoint-initdb.d runner does not execute the un-rendered template
@@ -22,7 +22,7 @@ OUT="$(mktemp)"
 # job that skips a run cannot take data with it.
 RETENTION_SAFETY_DAYS=$((METRICS_RETENTION_DAYS + 2))
 
-# Up to 2.1 the reader limits leaked onto the superuser; the extension update and index builds must not hit them.
+# Volumes of 2.0.x carry the reader limits on the superuser; the extension update and index builds must not hit them.
 export PGOPTIONS="-c statement_timeout=0 -c lock_timeout=0"
 
 # Values land in single-quoted SQL and go through sed: escape the SQL quote, then the

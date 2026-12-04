@@ -10,6 +10,17 @@ ENV_FILE_DEFAULT=".env"
 # guard refuses to start the stack while it exists.
 UPGRADE_MARKER="backups/.upgrade-unfinished"
 
+# The version last started here; tells which version a volume left without containers belongs to.
+VERSION_RECORD="backups/.cloud-version"
+
+# Older Compose has no `up --wait-timeout` and no Go templates in `ps --format`.
+COMPOSE_MIN="2.21.0"
+compose_version() { docker compose version --short 2>/dev/null | sed 's/^v//'; }
+compose_recent() {
+    local v; v="$(compose_version)"
+    [ -n "$v" ] && [ "$(printf '%s\n' "$COMPOSE_MIN" "$v" | sort -V | head -1)" = "$COMPOSE_MIN" ]
+}
+
 # Last assignment wins. Surrounding blanks and quotes go; a missing variable is an
 # empty value, not an error, so callers under `set -e` do not have to guard it.
 env_value() {
@@ -32,9 +43,24 @@ stack_versions() {
         | sort -u | tr '\n' ' ' | sed 's/ $//'
 }
 
+db_volume() {
+    local project
+    project="$(VERSION="${VERSION:-}" docker compose config 2>/dev/null | sed -n 's/^name: //p' | head -1)"
+    [ -n "$project" ] || return 0
+    docker volume ls -q --filter "label=com.docker.compose.project=$project" \
+        --filter "label=com.docker.compose.volume=postgresData" 2>/dev/null || true
+}
+
 case "${1:-}" in
     get)    env_value "$2" "${3:-}" ;;
     getraw) env_value_raw "$2" "${3:-}" ;;
     marker) printf '%s\n' "$UPGRADE_MARKER" ;;
+    record) printf '%s\n' "$VERSION_RECORD" ;;
+    db-volume) db_volume ;;
+    compose-check)
+        compose_recent || {
+            echo "ERROR: Docker Compose $(compose_version) is older than $COMPOSE_MIN; nothing was changed. Update Docker Compose and run the command again." >&2
+            exit 1
+        } ;;
     versions) shift; stack_versions "$@"; echo ;;
 esac
