@@ -715,7 +715,7 @@ BEGIN
     EXECUTE format('ALTER ROLE %I SET work_mem = %L', v_role, '32MB');
   END LOOP;
 
-  -- The superuser the backend and this file run as got the reader limits up to 2.1.
+  -- Volumes of 2.0.x carry the reader limits on the superuser the backend and this file run as.
   EXECUTE format('ALTER ROLE %I SET statement_timeout = %L', session_user, '1h');
   EXECUTE format('ALTER ROLE %I RESET idle_in_transaction_session_timeout', session_user);
   EXECUTE format('ALTER ROLE %I RESET lock_timeout', session_user);
