@@ -213,7 +213,7 @@ resource "aws_lb_target_group" "nlb" {
   port                 = each.value
   protocol             = "TCP"
   target_type          = "ip"
-  preserve_client_ip   = each.key == "agent" # tunnel: false (Q7.7c-4, проба обрывов keepalive); agent: адрес клиента нужен
+  preserve_client_ip   = "true" # адрес контроллера нужен и tunnel (вебхуки/журнал); обрыв 7c-4 был от docker-NAT ВМ, не от NLB
   deregistration_delay = 30
   health_check { protocol = "TCP" }
   lifecycle { create_before_destroy = true }
