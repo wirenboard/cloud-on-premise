@@ -17,7 +17,9 @@ connection from the controller → inbound on the cloud). Databases, cache and
 object storage are not exposed: metrics are stored in TimescaleDB inside the
 docker network, ingest goes only through Traefik (443) —
 `https://metrics-ingest.your-domain.com` (Telegraf, mTLS) — and user dashboards
-are served by Grafana at `https://metrics.your-domain.com`.
+are served by Grafana at `https://metrics.your-domain.com`. With `METRICS_ENABLED=False`
+these services do not run: `metrics.*` and `metrics-ingest.*` need no DNS records or routes
+(the anonymous report to Wiren Board is unaffected).
 
 The key point: the installation exposes **exactly two sets of ports** — web (443)
 and tunnels (7107, optionally 7501). Everything else stays inside the docker
@@ -181,7 +183,8 @@ metrics being sent is visible in the admin panel: "On-Premise" → "Metrics".
 Internally, controller metrics are stored in the local **TimescaleDB** (no host
 port published); controllers deliver metrics to **Telegraf** behind Traefik:
 `https://metrics-ingest.your-domain.com` (mTLS), and user dashboards are served
-by **Grafana**: `https://metrics.your-domain.com` (browser, port 443).
+by **Grafana**: `https://metrics.your-domain.com` (browser, port 443). With
+`METRICS_ENABLED=False` none of this runs, and only the anonymous report to WB remains.
 
 > ⚠️ Sending metrics FROM controllers is supported only with `wb-cloud-agent`
 > ≤ 1.6.14; newer agents do not send controller metrics to the On-Premise cloud.

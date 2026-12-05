@@ -2,6 +2,12 @@
 
 All notable changes to this project are documented in this file.
 
+## [Unreleased]
+
+### Added
+
+- Metrics switch: `METRICS_ENABLED=False` in `.env` keeps `timescale`, `timescale-init`, `telegraf`, `clients-grafana`, `worker-metrics` and `worker-grafana` from starting; the cloud works without them, everything about metrics is hidden in the web UI, controllers are told "metrics are off", and `make check-env` no longer asks for the TimescaleDB and Grafana passwords. On by default — existing installations behave as before. Metrics data is kept and is still there after switching back on. The anonymous installation report sent to Wiren Board is not affected.
+
 ## [2.0.1] - 2026-09-30
 
 ### Fixed

@@ -15,7 +15,9 @@ On-Premise — это облако Wiren Board, развёрнутое на ст
 контроллера → входящее на облако). Базы, кэш и хранилище наружу не публикуются:
 метрики хранятся в TimescaleDB внутри docker-сети, их приём идёт только через
 Traefik (443) — `https://metrics-ingest.your-domain.com` (Telegraf, mTLS), а
-пользовательские дашборды отдаёт Grafana на `https://metrics.your-domain.com`.
+пользовательские дашборды отдаёт Grafana на `https://metrics.your-domain.com`. При
+`METRICS_ENABLED=False` эти сервисы не запускаются: DNS-записи и маршруты `metrics.*` и
+`metrics-ingest.*` не нужны (анонимная отправка в Wiren Board не затрагивается).
 
 Принципиально: наружу инсталляция публикует **ровно два набора портов** —
 веб (443) и туннели (7107, опц. 7501). Всё остальное — внутри docker-сети.
@@ -174,7 +176,8 @@ RequireAndVerifyClientCert` — см. `traefik/traefik-check-ca.toml` и labels 
 метрики контроллеров хранятся в локальном **TimescaleDB** (host-порт не публикуется);
 приём метрик с контроллеров выполняет **Telegraf** за Traefik:
 `https://metrics-ingest.your-domain.com` (mTLS), а пользовательские дашборды —
-**Grafana**: `https://metrics.your-domain.com` (браузер, порт 443).
+**Grafana**: `https://metrics.your-domain.com` (браузер, порт 443). При
+`METRICS_ENABLED=False` всего этого нет, остаётся только анонимная отправка в WB.
 
 > ⚠️ Отправка метрик С контроллеров поддерживается только на `wb-cloud-agent` ≤ 1.6.14;
 > на новых агентах метрики контроллеров в On-Premise облако не отправляются.

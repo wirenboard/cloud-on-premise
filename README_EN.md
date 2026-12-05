@@ -270,6 +270,8 @@ enough to know the following:
   login.
 - The `EMAIL_*` variables can be left unset if email sending is disabled — see
   [Working Without Email](#working-without-email).
+- `METRICS_ENABLED` — `False` switches the whole metrics stack off (default `True`), see
+  [Switching Controller Metrics Off](#switching-controller-metrics-off).
 - `METRICS_RETENTION_DAYS` — how long metrics are kept. Set it **before the first launch**: it
   can be lowered afterwards but not raised, otherwise the metrics store has to be recreated.
 - Secrets and passwords — `SECRET_KEY`, `TUNNEL_AUTH_TOKEN`, the JWT keys,
@@ -388,6 +390,31 @@ What the cloud operator must provide:
 
 `*.apps.your-domain.com` is part of the mandatory certificate domain set:
 without it `make check-certs` — and therefore `make run` — fails.
+
+### Switching Controller Metrics Off
+
+If you do not need dashboards and alerts, the whole metrics stack can be switched off with one line
+in `.env`:
+
+```text
+METRICS_ENABLED=False
+```
+
+After `make restart` (or `make run`) six services do not start: `timescale`, `timescale-init`,
+`telegraf`, `clients-grafana`, `worker-metrics`, `worker-grafana`. The cloud works without them, the
+web UI has no "Metrics" block, no Grafana links and no metrics agent settings, and `make check-env`
+does not ask for the TimescaleDB and Grafana passwords. Controllers receive a "metrics are off"
+command and stop sending them; when metrics are switched back on, their configuration is restored
+automatically. The default is `True`, and a missing line means the same, so existing installations
+behave as before.
+
+- No data is deleted: the `timescaleData` and `clientsGrafanaData` volumes stay, and after switching
+  back on the old charts are still there (there are no new points for the pause).
+- This does **not** switch off the anonymous installation report sent to Wiren Board (the "Metrics"
+  subsection above and "On-Premise → Metrics" in the admin): it is mandatory in the free version
+  and stays on.
+- `make` derives the `COMPOSE_PROFILES` line in `.env` from `METRICS_ENABLED`; do not edit it by hand.
+- The `metrics.` and `metrics-ingest.` DNS records are not needed while metrics are off.
 
 ### Session Geolocation (GeoIP)
 
