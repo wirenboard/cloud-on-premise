@@ -77,5 +77,56 @@ printf '%s' "$(make check-env 2>&1 || true)" | grep -q "METRICS_RETENTION_DAYS"
 check "absent means the default, not an error" "$([ $? -ne 0 ]; echo $?)"
 
 echo
+echo "METRICS_ENABLED: one switch for the whole metrics stack"
+FULL='ABSOLUTE_SERVER=cloud.example.com\nEMAIL_ENABLED=False\n'
+reqvars() { make print-required-vars 2>&1; }
+metrics_vars() { setup; printf "$FULL$1" > .env; reqvars; }
+for v in False false No off 0; do
+    out="$(metrics_vars "METRICS_ENABLED=$v\n")"
+    check "$v: no metrics variables are required" "$(! printf '%s' "$out" | grep -q 'TIMESCALE_PASSWORD\|GRAFANA_ADMIN'; echo $?)"
+    check "$v: the rest is still required" "$(printf '%s' "$out" | grep -qx 'POSTGRES_PASSWORD'; echo $?)"
+done
+for v in True true 1 ""; do
+    out="$(metrics_vars "METRICS_ENABLED=$v\n")"
+    check "'$v': metrics variables are required" "$(printf '%s' "$out" | grep -qx 'TIMESCALE_PASSWORD'; echo $?)"
+done
+out="$(metrics_vars '')"
+check "absent means on (old .env keeps working)" "$(printf '%s' "$out" | grep -qx 'GRAFANA_ADMIN_PASSWORD'; echo $?)"
+setup; printf "${FULL}METRICS_ENABLED=maybe\n" > .env
+out="$(make check-env 2>&1 || true)"
+check "a non-boolean is refused" "$(printf '%s' "$out" | grep -q 'METRICS_ENABLED=.maybe. is not a boolean'; echo $?)"
+
+# generate-metrics-passwords and sync-compose-profiles, without touching anything else
+setup; printf "${FULL}METRICS_ENABLED=False\n" > .env
+make generate-metrics-passwords sync-compose-profiles >/dev/null 2>&1
+check "off: no metrics passwords generated" "$(! grep -q 'TIMESCALE_PASSWORD' .env; echo $?)"
+check "off: COMPOSE_PROFILES is empty" "$(grep -qx 'COMPOSE_PROFILES=' .env; echo $?)"
+printf 'METRICS_ENABLED=True\n' >> .env
+make generate-metrics-passwords sync-compose-profiles >/dev/null 2>&1
+check "off then on: passwords appear" "$(grep -q '^TIMESCALE_PASSWORD=.' .env; echo $?)"
+check "off then on: the profile line is rewritten, not duplicated" "$([ "$(grep -c '^COMPOSE_PROFILES=' .env)" = 1 ] && grep -qx 'COMPOSE_PROFILES=metrics' .env; echo $?)"
+setup; printf "$FULL" > .env
+make sync-compose-profiles >/dev/null 2>&1
+check "absent: COMPOSE_PROFILES=metrics" "$(grep -qx 'COMPOSE_PROFILES=metrics' .env; echo $?)"
+
+# compose itself: the services, with the .env the Makefile wrote
+if command -v docker >/dev/null 2>&1 && docker compose version >/dev/null 2>&1; then
+    svc() { # METRICS_ENABLED value -> services compose would start
+        setup; cp "$ROOT/docker-compose.yml" .
+        printf "${FULL}METRICS_ENABLED=%s\n" "$1" > .env
+        make sync-compose-profiles >/dev/null 2>&1
+        VERSION=0 ABSOLUTE_SERVER=x SECRET_KEY=x PRIVATE_KEY=x PUBLIC_KEY=x docker compose config --services 2>&1 | sort | tr '\n' ' '
+    }
+    on="$(svc True)"; off="$(svc False)"
+    for s in timescale timescale-init telegraf worker-metrics worker-grafana clients-grafana; do
+        check "on: $s is started" "$(printf '%s' "$on" | grep -qw -- "$s"; echo $?)"
+        check "off: $s is not started" "$(! printf '%s' "$off" | grep -qw -- "$s"; echo $?)"
+    done
+    check "off: backend and redis still start" "$(printf '%s' "$off" | grep -qw backend && printf '%s' "$off" | grep -qw redis; echo $?)"
+else
+    echo "  skip docker compose checks (docker not available)"
+fi
+
+echo
 if [ "$failures" -ne 0 ]; then echo "FAILED: $failures check(s)"; exit 1; fi
 echo "all checks passed"

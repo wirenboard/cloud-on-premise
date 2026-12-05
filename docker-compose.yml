@@ -34,6 +34,8 @@ x-backend-common-env: &backend-common-env
   TIMESCALE_VIEWS_READER_IDLE_IN_TRANSACTION_SESSION_TIMEOUT: "30s"
   TIMESCALE_VIEWS_READER_LOCK_TIMEOUT: "5s"
   TIMESCALE_VIEWS_READER_WORK_MEM_MB: "32"
+  # Read by the backend in a later step; the Makefile derives COMPOSE_PROFILES from the same value.
+  METRICS_ENABLED: ${METRICS_ENABLED:-True}
   METRICS_AGENT_URL: "https://metrics-ingest.${ABSOLUTE_SERVER}/metrics"
   # Keep in sync with the Traefik rate-limit labels on the telegraf service.
   METRICS_COLLECTOR_RATELIMIT_AVERAGE: "6"
@@ -108,6 +110,7 @@ services:
     image: timescale/timescaledb-ha:pg17.5-ts2.21.3
     logging: *default-logging
     restart: always
+    profiles: [metrics]
     environment:
       # The three passwords are generated into .env by 'make generate-env' and are
       # required by check-env: the literals below are only a bare-compose fallback.
@@ -143,6 +146,7 @@ services:
     image: timescale/timescaledb-ha:pg17.5-ts2.21.3
     logging: *default-logging
     restart: "no"
+    profiles: [metrics]
     environment:
       # psql picks these up itself; POSTGRES_* are what the script substitutes.
       PGHOST: timescale
@@ -180,6 +184,7 @@ services:
     image: telegraf:1.35.4
     logging: *default-logging
     restart: always
+    profiles: [metrics]
     environment:
       TELEGRAF_TIMESCALE_USER: ${TELEGRAF_TIMESCALE_USER:-telegraf}
       TELEGRAF_TIMESCALE_PASSWORD: ${TELEGRAF_TIMESCALE_PASSWORD:-telegraf_password}
@@ -365,6 +370,7 @@ services:
         condition: service_healthy
       timescale:
         condition: service_healthy
+        required: false  # metrics profile may be off (METRICS_ENABLED=False)
 
   # Dedicated backend instance that serves the FRP tunnel webhooks.
   tunnel-webhooks-backend:
@@ -426,6 +432,7 @@ services:
     image: ghcr.io/wirenboard/on-premise/wbc-worker:${VERSION}
     logging: *default-logging
     restart: always
+    profiles: [metrics]
     environment:
       <<: *backend-common-env
       QUEUE: metrics_queue
@@ -442,6 +449,7 @@ services:
     image: ghcr.io/wirenboard/on-premise/wbc-worker:${VERSION}
     logging: *default-logging
     restart: always
+    profiles: [metrics]
     environment:
       <<: *backend-common-env
       GRAFANA_DEFAULT_DASHBOARD_UPDATE_PARALLELISM: 12
@@ -485,6 +493,7 @@ services:
     image: grafana/grafana:12.2.2
     logging: *default-logging
     restart: always
+    profiles: [metrics]
     environment:
       GF_PATHS_CONFIG: /clients-grafana.ini
       ABSOLUTE_SERVER: ${ABSOLUTE_SERVER}

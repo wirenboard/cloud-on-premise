@@ -40,6 +40,16 @@ EMAIL_ENABLED_RAW := $(call ENV_GET,EMAIL_ENABLED)
 EMAIL_BOOL_OK := true True TRUE yes Yes YES on On ON 1 y \
                  false False FALSE no No NO off Off OFF 0
 
+# METRICS_ENABLED switches the whole metrics stack (timescale, timescale-init, telegraf,
+# worker-metrics, worker-grafana, clients-grafana). Absent = on, so an old .env keeps
+# working. This is NOT the anonymous installation report sent to Wiren Board
+# (On-Premise -> Metrics in the admin): that one stays on either way.
+METRICS_ENABLED_RAW := $(call ENV_GET,METRICS_ENABLED)
+METRICS_ENABLED_VALUE := $(shell printf '%s' "$(METRICS_ENABLED_RAW)" | tr '[:upper:]' '[:lower:]')
+METRICS_DISABLED := $(if $(filter $(METRICS_ENABLED_VALUE),false off no 0),1,0)
+METRICS_BOOL_OK := $(EMAIL_BOOL_OK)
+METRICS_SERVICES := timescale timescale-init telegraf worker-metrics worker-grafana clients-grafana
+
 EMAIL_REQUIRED_VARS := \
   EMAIL_HOST \
   EMAIL_PORT \
@@ -57,19 +67,25 @@ REQUIRED_VARS := \
   POSTGRES_USER \
   POSTGRES_PASSWORD \
   POSTGRES_DB \
-  GRAFANA_ADMIN_USER \
-  GRAFANA_ADMIN_PASSWORD \
   TUNNEL_AUTH_TOKEN \
   SECRET_KEY \
   ABSOLUTE_SERVER_REGEX \
   PRIVATE_KEY \
-  PUBLIC_KEY \
+  PUBLIC_KEY
+
+METRICS_REQUIRED_VARS := \
+  GRAFANA_ADMIN_USER \
+  GRAFANA_ADMIN_PASSWORD \
   TIMESCALE_PASSWORD \
   TELEGRAF_TIMESCALE_PASSWORD \
   GRAFANA_TIMESCALE_PASSWORD
 
 ifeq ($(EMAIL_DISABLED),0)
 REQUIRED_VARS += $(EMAIL_REQUIRED_VARS)
+endif
+
+ifeq ($(METRICS_DISABLED),0)
+REQUIRED_VARS += $(METRICS_REQUIRED_VARS)
 endif
 
 # Empty is a legitimate answer here: a relay that takes mail without authentication.
@@ -273,6 +289,14 @@ endif
 		printf "$(YELLOW)Spellings like 'ok' or 'Y' switch email on for the cloud while Grafana alerts stay silent. Use True or False.$(NC)\n"; \
 		exit 1; \
 	fi
+ifeq ($(METRICS_DISABLED),1)
+	@printf "$(YELLOW)Metrics are disabled (METRICS_ENABLED=$(METRICS_ENABLED_VALUE)): TimescaleDB and Grafana variables are not required.$(NC)\n"
+endif
+	@v='$(METRICS_ENABLED_RAW)'; \
+	if [ -n "$$v" ] && ! printf '%s\n' $(METRICS_BOOL_OK) | grep -qx -- "$$v"; then \
+		printf "$(RED)ERROR: METRICS_ENABLED='%s' is not a boolean. Use True or False.$(NC)\n" "$$v"; \
+		exit 1; \
+	fi
 	@r="$$(bash scripts/env.sh getraw METRICS_RETENTION_DAYS $(ENV_FILE) | tr -d '\"')"; \
 	r="$${r#"$${r%%[![:space:]]*}"}"; r="$${r%"$${r##*[![:space:]]}"}"; \
 	if [ -n "$$r" ] && ! { printf '%s' "$$r" | grep -qE '^[0-9]+$$' && [ "$$r" -ge 1 ] && [ "$$r" -le 3650 ]; }; then \
@@ -347,10 +371,26 @@ generate-tunnel-token:
 # into the SQL that creates the roles.
 .PHONY: generate-metrics-passwords
 generate-metrics-passwords:
+ifeq ($(METRICS_DISABLED),1)
+	@printf "\n$(YELLOW)Metrics are disabled: metrics store passwords are not generated.$(NC)\n"
+else
 	@printf "\n\033[0;37m%s\033[0m\n" "------ Generating metrics store passwords ------"
 	$(call gen_token,TIMESCALE_PASSWORD,openssl rand -base64 48 | tr -dc 'A-Za-z0-9' | head -c 48)
 	$(call gen_token,TELEGRAF_TIMESCALE_PASSWORD,openssl rand -base64 48 | tr -dc 'A-Za-z0-9' | head -c 48)
 	$(call gen_token,GRAFANA_TIMESCALE_PASSWORD,openssl rand -base64 48 | tr -dc 'A-Za-z0-9' | head -c 48)
+endif
+
+# docker compose reads COMPOSE_PROFILES from .env by itself, so a bare
+# `docker compose up` behaves like `make run`. Rewritten on every run: the value
+# follows METRICS_ENABLED.
+.PHONY: sync-compose-profiles
+sync-compose-profiles:
+	@want="$(if $(filter 1,$(METRICS_DISABLED)),,metrics)"; \
+	if grep -q '^COMPOSE_PROFILES=' $(ENV_FILE) 2>/dev/null; then \
+		sed -i "s|^COMPOSE_PROFILES=.*|COMPOSE_PROFILES=$$want|" $(ENV_FILE); \
+	else \
+		{ echo ""; echo "COMPOSE_PROFILES=$$want"; } >> $(ENV_FILE); \
+	fi
 
 .PHONY: generate-django-secret
 generate-django-secret:
@@ -390,6 +430,7 @@ generate-env:
 	@printf  "\n\n\033[1;37m%s\033[0m\n" "=====================[ GENERATING SECRETS AND ENVIRONMENT VARIABLES ]====================="
 	@${MAKE} generate-tunnel-token
 	@${MAKE} generate-metrics-passwords
+	@${MAKE} sync-compose-profiles
 	@${MAKE} generate-django-secret
 	@${MAKE} generate-absolute-server-regex
 	@${MAKE} generate-jwt
@@ -404,6 +445,9 @@ generate-env:
 # only sign that the schema was applied.
 .PHONY: check-metrics-schema
 check-metrics-schema:
+ifeq ($(METRICS_DISABLED),1)
+	@true
+else
 	@cid="$$(VERSION=$(VERSION) docker compose ps -aq timescale-init 2>/dev/null | head -1)"; \
 	[ -n "$$cid" ] || exit 0; \
 	code="$$(timeout 600 docker wait "$$cid" 2>/dev/null)" || code=timeout; \
@@ -420,6 +464,16 @@ check-metrics-schema:
 		printf "$(YELLOW)  docker compose logs timescale-init$(NC)\n"; \
 		exit 1; \
 	fi
+endif
+
+# `up` and `down` without the profile leave running metrics services alone, so after
+# switching metrics off they are stopped by name (data volumes stay).
+.PHONY: stop-metrics-if-disabled
+stop-metrics-if-disabled:
+ifeq ($(METRICS_DISABLED),1)
+	@VERSION=$(VERSION) docker compose --profile '*' stop $(METRICS_SERVICES)
+	@VERSION=$(VERSION) docker compose --profile '*' rm -f $(METRICS_SERVICES)
+endif
 
 #------------------------------------------------------------------------------
 # [ COMPOSITE TARGETS ] -------------------------------------------------------
@@ -432,6 +486,7 @@ run:
 	@${MAKE} generate-env
 	@${MAKE} check-certs
 	@VERSION=$(VERSION) docker compose up -d --build
+	@${MAKE} stop-metrics-if-disabled
 	@${MAKE} check-metrics-schema
 
 .PHONY: run-no-cert-check
@@ -442,6 +497,7 @@ run-no-cert-check:
 	@${MAKE} generate-env
 	@${MAKE} check-cert-paths
 	@VERSION=$(VERSION) docker compose up -d --build
+	@${MAKE} stop-metrics-if-disabled
 	@${MAKE} check-metrics-schema
 
 .PHONY: update
@@ -452,17 +508,18 @@ update:
 	@${MAKE} generate-env
 	@${MAKE} check-certs
 	@VERSION=$(VERSION) docker compose pull
-	@VERSION=$(VERSION) docker compose down
+	@VERSION=$(VERSION) docker compose --profile '*' down
 	docker image prune -f
 	docker container prune -f
 	@VERSION=$(VERSION) docker compose up -d --build
+	@${MAKE} stop-metrics-if-disabled
 	@${MAKE} check-metrics-schema
 
 .PHONY: stop
 stop:
 	@printf "\n\n\033[1;37m%s\033[0m\n" "=====================[ STOPPING CONTAINERS ]====================="
 	@$(call require_version)
-	@VERSION=$(VERSION) docker compose down
+	@VERSION=$(VERSION) docker compose --profile '*' down
 
 .PHONY: restart
 restart:
@@ -471,7 +528,8 @@ restart:
 	@${MAKE} check-not-1x
 	@${MAKE} generate-env
 	@${MAKE} check-certs
-	@export VERSION=$(VERSION); docker compose down && docker compose up -d --build
+	@export VERSION=$(VERSION); docker compose --profile '*' down && docker compose up -d --build
+	@${MAKE} stop-metrics-if-disabled
 	@${MAKE} check-metrics-schema
 
 # Traefik reads the certificate files once at startup, so a renewed certificate
