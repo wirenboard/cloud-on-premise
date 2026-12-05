@@ -147,7 +147,7 @@ locals {
       image_full = "traefik:3.6.2", image = null, cpu = 256, memory = 512, port = 443,
       env = {
         DYN_CONF = local.agent_traefik_conf
-        CA_PEM   = var.agent_client_ca_pem != "" ? var.agent_client_ca_pem : file("${path.module}/../../../traefik/WirenBoard_Root_CA.crt")
+        CA_PEM   = join("\n", compact([trimspace(var.agent_client_ca_pem != "" ? var.agent_client_ca_pem : file("${path.module}/../../../traefik/WirenBoard_Root_CA.crt")), trimspace(var.agent_extra_client_ca_pem)]))
       }
       secrets = { AGENT_TLS_CERT = "AGENT_TLS_CERT", AGENT_TLS_KEY = "AGENT_TLS_KEY" }
       health  = null

@@ -102,7 +102,13 @@ variable "certificate_arn" {
 }
 
 variable "agent_client_ca_pem" {
-  description = "CA, которой подписаны сертификаты контроллеров (check-ca в agent-proxy). Пусто — корневой CA Wiren Board из репозитория. Для проверки с симулятором — его CA."
+  description = "CA, которой подписаны сертификаты контроллеров (check-ca в agent-proxy). Пусто — корневой CA Wiren Board из репозитория."
+  type        = string
+  default     = ""
+}
+
+variable "agent_extra_client_ca_pem" {
+  description = "Дополнительные корни, которым доверяет check-ca, В ДОПОЛНЕНИЕ к основному (например, CA симулятора для проверки). Склеиваются в один ca.crt."
   type        = string
   default     = ""
 }
