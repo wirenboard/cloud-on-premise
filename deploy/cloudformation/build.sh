@@ -18,8 +18,12 @@ tofu output -raw user_data > "$tmp/user-data.txt"
 python3 -I - "$here/onprem.template.yaml" "$tmp/user-data.txt" "$out" <<'PY'
 import re, sys
 tpl, ud, out = (open(sys.argv[1]).read(), open(sys.argv[2]).read(), sys.argv[3])
+# TLS_MODE модуль проверяет по списку, метку он не пропустит: рендерим со значением по умолчанию и меняем строку на метку
+old = "      TLS_MODE='letsencrypt-dns'\n"
+assert ud.count(old) == 1, "TLS_MODE в user-data не найден"
+ud = ud.replace(old, "      TLS_MODE='${TlsMode}'\n")
 # всё, что не метка из списка, экранируется для Fn::Sub
-labels = ("Domain", "AdminEmail", "AWS::Region", "AWS::StackName", "ZoneId")
+labels = ("Domain", "AdminEmail", "AWS::Region", "AWS::StackName", "ZoneId", "TlsMode")
 ud = re.sub(r"\$\{(?!(?:%s)\})" % "|".join(map(re.escape, labels)), "${!", ud)
 body = "".join(("              " + l if l.strip() else l) for l in ud.splitlines(True))
 if not body.endswith("\n"):

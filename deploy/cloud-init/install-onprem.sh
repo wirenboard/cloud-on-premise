@@ -294,6 +294,14 @@ write_env() {
 }
 
 # ---------- 5. TLS ----------
+# Самоподписанный сертификат на домен и его подчинённые имена (проба без домена; браузер предупредит)
+gen_self_signed() { # каталог
+  local d=$1
+  openssl req -x509 -newkey rsa:2048 -nodes -days 90 -subj "/CN=$ABSOLUTE_SERVER" \
+    -addext "subjectAltName=DNS:$ABSOLUTE_SERVER,DNS:*.$ABSOLUTE_SERVER,DNS:*.http.$ABSOLUTE_SERVER,DNS:*.ssh.$ABSOLUTE_SERVER,DNS:*.apps.$ABSOLUTE_SERVER" \
+    -keyout "$d/privkey.pem" -out "$d/fullchain.pem" 2>/dev/null
+  chmod 0644 "$d/fullchain.pem"; chmod 0600 "$d/privkey.pem"
+}
 setup_tls() {
   cd "$INSTALL_DIR"
   mkdir -p tls
@@ -324,6 +332,9 @@ setup_tls() {
       install -m 0644 "/etc/onprem/lego/certificates/${ABSOLUTE_SERVER}.crt" tls/fullchain.pem
       install -m 0600 "/etc/onprem/lego/certificates/${ABSOLUTE_SERVER}.key" tls/privkey.pem
       install_renew_timer ;;
+    self-signed)
+      gen_self_signed tls
+      log "TLS_MODE=self-signed: выпущен самоподписанный сертификат на 90 дней; настоящий — положите в $INSTALL_DIR/tls и make reload-certs" ;;
     none) log "TLS_MODE=none: сертификат должен быть положен в $INSTALL_DIR/tls вручную"; return 0 ;;
     *) die "неизвестный TLS_MODE=$TLS_MODE" ;;
   esac

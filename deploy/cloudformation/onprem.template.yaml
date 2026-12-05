@@ -8,7 +8,7 @@ Metadata:
   AWS::CloudFormation::Interface:
     ParameterGroups:
       - Label: { default: Domain and administrator }
-        Parameters: [Domain, AdminEmail, HostedZoneId]
+        Parameters: [Domain, AdminEmail, HostedZoneId, TlsMode]
       - Label: { default: Instance }
         Parameters: [ImageId, InstanceType, DataDiskGb, KeyName]
       - Label: { default: Network }
@@ -18,6 +18,7 @@ Metadata:
     ParameterLabels:
       Domain: { default: Domain name (you must be able to delegate it or edit its DNS) }
       AdminEmail: { default: Administrator e-mail (login of the first user) }
+      TlsMode: { default: "Certificate: real (needs a delegated domain) or self-signed (trial)" }
       HostedZoneId: { default: Existing Route53 hosted zone ID (empty = create a new zone) }
       ImageId: { default: Product AMI (filled in by AWS Marketplace) }
       InstanceType: { default: Instance type }
@@ -49,6 +50,14 @@ Parameters:
     Description: Hosted zone of Domain in your account. Leave empty to create a new zone (then delegate the domain to the NameServers from Outputs).
     AllowedPattern: '^(Z[A-Z0-9]{5,31})?$'
     ConstraintDescription: empty or a Route53 hosted zone ID such as Z0123456789ABC
+  TlsMode:
+    Type: String
+    Default: letsencrypt-dns
+    AllowedValues: [letsencrypt-dns, self-signed]
+    Description: >-
+      letsencrypt-dns (default) issues a real certificate through the Route53 zone, so the installation waits (up to 72 h) until the
+      domain is delegated. self-signed is for a trial without a domain - sign-in works at once, the browser warns about the certificate;
+      put a real one into the tls directory later.
   InstanceType:
     Type: String
     Default: m6i.xlarge
@@ -269,6 +278,7 @@ Resources:
         - { Key: Name, Value: !Ref "AWS::StackName" }
         # след согласия на метрики WB (параметр UsageReportingConsent) — видно в консоли EC2 и в describe-tags
         - { Key: onprem:usage-reporting-consent, Value: !Ref UsageReportingConsent }
+        - { Key: onprem:tls-mode, Value: !Ref TlsMode }
       UserData:
         Fn::Base64: |
           #cloud-config

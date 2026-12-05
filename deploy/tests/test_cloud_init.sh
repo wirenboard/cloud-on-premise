@@ -38,6 +38,17 @@ grep -q 'TUNNEL_DASHBOARD_PASSWORD=${TUNNEL_DASHBOARD_PASSWORD:-$(openssl rand' 
 echo "ok random-service-passwords"
 shellcheck -s bash "$here/../cloud-init/install-onprem.sh" || fail shellcheck
 echo "ok shellcheck"
+# Q7.8c-4: TLS_MODE=self-signed — сертификат на домен и подчинённые имена; ожидание делегирования не включается
+body=$(sed -n '/^gen_self_signed() {/,/^}/p' "$here/../cloud-init/install-onprem.sh")
+[ -n "$body" ] || fail "нет gen_self_signed"
+mkdir -p "$tmp/ss"
+ABSOLUTE_SERVER=cloud.example.com bash -c "$body"$'\n''gen_self_signed "$1"' _ "$tmp/ss" || fail "gen_self_signed"
+openssl x509 -in "$tmp/ss/fullchain.pem" -noout -ext subjectAltName | grep -q '\*.http.cloud.example.com' || fail "нет *.http в SAN"
+openssl x509 -in "$tmp/ss/fullchain.pem" -noout -ext subjectAltName | grep -q 'DNS:cloud.example.com' || fail "нет домена в SAN"
+[ "$(stat -c %a "$tmp/ss/privkey.pem")" = 600 ] || fail "права privkey"
+openssl pkey -in "$tmp/ss/privkey.pem" -noout || fail "ключ не читается"
+grep -q '^  \[ "\$TLS_MODE" = letsencrypt-dns \] && \[ "\$DNS_WAIT_HOURS" != 0 \] || return 0$' "$here/../cloud-init/install-onprem.sh" || fail "ожидание делегирования должно включаться только для letsencrypt-dns"
+echo "ok self-signed"
 # регрессия Q4.3: автопоиск диска данных не берёт дисковод fd0, cdrom, seed-диск < 1 ГиБ
 filt=$(grep -o "awk '\$2==\"disk\"[^']*'" "$here/../cloud-init/install-onprem.sh" | head -1 | sed "s/^awk '//; s/'\$//")
 [ -n "$filt" ] || fail "фильтр дисков не найден в install-onprem.sh"

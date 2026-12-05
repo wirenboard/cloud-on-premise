@@ -46,8 +46,8 @@ variable "tls_mode" {
   type    = string
   default = "letsencrypt-dns"
   validation {
-    condition     = contains(["letsencrypt-dns", "provided", "none"], var.tls_mode)
-    error_message = "tls_mode: letsencrypt-dns | provided | none."
+    condition     = contains(["letsencrypt-dns", "self-signed", "provided", "none"], var.tls_mode)
+    error_message = "tls_mode: letsencrypt-dns | self-signed | provided | none."
   }
 }
 variable "acme_email" {
