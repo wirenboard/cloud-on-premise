@@ -179,7 +179,13 @@ locals {
       health  = null
       # файл ключа (в compose — том ./jwt/public.pem) пишется из секрета перед запуском nginx
       entry = ["/bin/sh", "-c"]
-      cmd   = ["printf '%s\\n' \"$JWT_PUBLIC_KEY\" > /backend_app_public_key.pem && exec /docker-entrypoint.sh nginx -g 'daemon off;'"]
+      # + шаблон nginx жёстко содержит resolver 127.0.0.11 (docker-DNS compose; в Fargate его нет — 7c-9: `could not be
+      # resolved`, туннель-прокси отвечал 302 на _proxy_error). Подставляем DNS VPC из resolv.conf.
+      cmd = [join(" ", [
+        "printf '%s\\n' \"$JWT_PUBLIC_KEY\" > /backend_app_public_key.pem",
+        "&& sed -i \"s/resolver 127.0.0.11;/resolver $(awk '/^nameserver/{print $2; exit}' /etc/resolv.conf);/\" /etc/nginx/templates/default.conf.template",
+        "&& exec /docker-entrypoint.sh nginx -g 'daemon off;'",
+      ])]
     }
   })
 
