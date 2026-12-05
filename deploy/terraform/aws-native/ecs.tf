@@ -86,8 +86,9 @@ locals {
       image   = "wbc-backend", cpu = 256, memory = 1024, port = 8000, env = local.backend_env,
       secrets = local.backend_secrets, health = local.backend_health
     }
+    # Q7.7c-2: 256/512 не хватило — на живом стенде память 99 %, CPU 100 %, воркеры убивались, запрос агента шёл >1 мин
     "agent-backend" = {
-      image   = "wbc-agent-backend", cpu = 256, memory = 512, port = 8000, env = local.backend_env,
+      image   = "wbc-agent-backend", cpu = 512, memory = 1024, port = 8000, env = local.backend_env,
       secrets = local.backend_secrets, health = null
     }
     worker = {
