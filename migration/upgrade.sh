@@ -145,6 +145,9 @@ fix_users() {
 
 # The metrics store bakes its credentials into its volume on first start, so a
 # volume that predates the passwords in .env can never be logged into again.
+# Absent means on, like in the Makefile: an old .env keeps its behaviour.
+metrics_off() { env_false "$(env_value METRICS_ENABLED)"; }
+
 metrics_volume_name() {
     local proj
     # Anchored: an unanchored greedy match would take the last "name" on the line
@@ -163,7 +166,8 @@ check_upgrade() {
     step "Configuration and secrets"
     # A rolled-back upgrade restores a .env without the passwords the volume was
     # created with; fresh ones would silently lock telegraf and Grafana out.
-    if [ -z "$(env_value TIMESCALE_PASSWORD)" ] && docker volume inspect "$(metrics_volume_name)" >/dev/null 2>&1; then
+    # With metrics switched off nothing reads those passwords, so none are required.
+    if ! metrics_off && [ -z "$(env_value TIMESCALE_PASSWORD)" ] && docker volume inspect "$(metrics_volume_name)" >/dev/null 2>&1; then
         say "    the metrics store volume '$(metrics_volume_name)' already exists, but .env has no metrics passwords" "$RED"
         say "    Passwords are baked into the volume when it is created — fresh ones would not match it." "$YELLOW"
         say "    Either put the previous TIMESCALE_*/TELEGRAF_*/GRAFANA_TIMESCALE_* values back into .env," "$YELLOW"
@@ -181,6 +185,9 @@ check_upgrade() {
     make generate-jwt >/dev/null || ready=0
     bash ./migration/migrate-env.sh || ready=0
     config_ok=$ready
+    # The image pull below skips services of an inactive profile; a 2.0.x file has no
+    # COMPOSE_PROFILES line yet, which would leave the metrics images undownloaded.
+    [ "$config_ok" -eq 0 ] || make sync-compose-profiles
 
     # Config is 2.x while the database may not be: both signals the guard reads are
     # gone. Keyed on the rewrite, not the exit code — that is non-zero for a variable
@@ -303,6 +310,9 @@ upgrade() {
     : > "$UPGRADE_MARKER"
 
     step "stopping the application — the databases stay up for the migration."
+    # compose reads COMPOSE_PROFILES from .env: it has to follow METRICS_ENABLED before
+    # any `compose config --services` below, or the service lists are wrong.
+    make sync-compose-profiles
     local app_services
     app_services="$(compose config --services | grep -vE "$DATA_SERVICES_RE" | tr '\n' ' ')"
     compose stop $app_services
@@ -314,7 +324,9 @@ upgrade() {
     # refuses to work on an installation that is already upgraded. Volumes stay.
     local proj known name svc
     proj="$(docker inspect "$(compose ps -q postgres)" --format '{{ index .Config.Labels "com.docker.compose.project" }}' 2>/dev/null || true)"
-    known="$(compose config --services)"
+    # All profiles: with metrics off, a running metrics container is not an orphan —
+    # it belongs to this file, and `make run` stops it by name afterwards.
+    known="$(compose --profile '*' config --services)"
     if [ -n "$proj" ]; then
         docker ps --filter "label=com.docker.compose.project=$proj" \
                   --format '{{.Names}} {{.Label "com.docker.compose.service"}}' \
@@ -345,21 +357,29 @@ upgrade() {
 
     step "starting $VERSION."
     compose up -d --build
+    # `up` leaves metrics services that were running before alone; stop them when off.
+    make stop-metrics-if-disabled
 
     # Controllers only start reporting once the cloud hands them the collector
-    # config, and that rollout is half-hourly — ask for it now instead.
-    compose exec -T backend uv run --no-dev ./manage.py shell -c \
-        "from organizations.tasks import update_lagging_metrics_configs; update_lagging_metrics_configs.delay()" \
-        >/dev/null 2>&1 || true
+    # config, and that rollout is half-hourly — ask for it now instead. Nothing to
+    # roll out while the metrics stack is off.
+    if ! metrics_off; then
+        compose exec -T backend uv run --no-dev ./manage.py shell -c \
+            "from organizations.tasks import update_lagging_metrics_configs; update_lagging_metrics_configs.delay()" \
+            >/dev/null 2>&1 || true
+    fi
 
     make check-metrics-schema || true
     rm -f "$UPGRADE_MARKER"
     say "Upgrade to $VERSION complete." "$GREEN"
 }
 
-case "${1:-}" in
-    backup)    backup ;;
-    fix-users) fix_users "${2:-scan}" ;;
-    upgrade)   upgrade ;;
-    *) echo "usage: $0 {backup|fix-users [MODE]|upgrade}" >&2; exit 2 ;;
-esac
+# Sourced by the tests, which call the functions directly.
+if [ "${BASH_SOURCE[0]}" = "$0" ]; then
+    case "${1:-}" in
+        backup)    backup ;;
+        fix-users) fix_users "${2:-scan}" ;;
+        upgrade)   upgrade ;;
+        *) echo "usage: $0 {backup|fix-users [MODE]|upgrade}" >&2; exit 2 ;;
+    esac
+fi
