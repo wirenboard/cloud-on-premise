@@ -52,8 +52,8 @@ Parameters:
   InstanceType:
     Type: String
     Default: m6i.xlarge
-    AllowedValues: [m6i.large, m6i.xlarge, m6i.2xlarge, m6a.xlarge, m6a.2xlarge, m7i.xlarge, m7i.2xlarge]
-    Description: 4 vCPU / 16 GiB (m6i.xlarge) is the tested size.
+    AllowedValues: [m7i-flex.large, m6i.large, m6i.xlarge, m6i.2xlarge, m6a.xlarge, m6a.2xlarge, m7i.xlarge, m7i.2xlarge]
+    Description: 4 vCPU / 16 GiB (m6i.xlarge) is the tested size. m7i-flex.large (2 vCPU / 8 GiB) is for trial runs only, e.g. on free-tier accounts.
   DataDiskGb:
     Type: Number
     Default: 100
@@ -173,6 +173,8 @@ Resources:
         Version: "2012-10-17"
         Statement:
           - { Effect: Allow, Principal: { Service: ec2.amazonaws.com }, Action: "sts:AssumeRole" }
+      ManagedPolicyArns:
+        - !Sub "arn:${AWS::Partition}:iam::aws:policy/AmazonSSMManagedInstanceCore"
       Policies:
         - PolicyName: route53-certificate-dns01
           PolicyDocument:
