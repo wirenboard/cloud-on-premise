@@ -66,7 +66,7 @@ setup() { # files version
         STUB_INFO_RC STUB_NO_COMPOSE STUB_RELEASE_IMAGE
 }
 
-update() { out="$(UPDATE_FILES_PULLED=1 MAKE=make-stub bash scripts/update.sh 2>&1)"; rc=$?; }
+update() { out="$(CONFIRM=yes UPDATE_FILES_PULLED=1 MAKE=make-stub bash scripts/update.sh 2>&1)"; rc=$?; }
 guard() { out="$(make check-running-version 2>&1)"; rc=$?; }
 said() { printf '%s' "$out" | grep -q -- "$1"; }
 stopped() { grep -q "compose down" "$STUB_LOG"; }
@@ -114,6 +114,9 @@ check "Docker Compose older than 2.21" "$([ $rc -ne 0 ] && said "older than 2.21
 setup 2.1.0; export STUB_RUNNING=2.0.1; out="$(UPDATE_MIN_FREE_MB=999999999 UPDATE_FILES_PULLED=1 MAKE=make-stub bash scripts/update.sh 2>&1)"; rc=$?
 check "a disk without room for the new images" \
     "$([ $rc -ne 0 ] && said "make update' needs 999999999 MB" && ! grep -q "compose pull" "$STUB_LOG" && ! stopped; echo $?)"
+setup 2.1.0; export STUB_RUNNING=2.0.1; out="$(UPDATE_FILES_PULLED=1 MAKE=make-stub bash scripts/update.sh 2>&1 </dev/null)"; rc=$?
+check "an unattended run without CONFIRM=yes, before the dump" \
+    "$([ $rc -ne 0 ] && said "make update CONFIRM=yes" && ! grep -q "make backup" "$STUB_LOG" && ! stopped; echo $?)"
 setup 2.1.0; export STUB_RUNNING=2.0.1 STUB_PULL_RC=1; update
 check "images that did not pull" "$([ $rc -ne 0 ] && said "could not pull" && ! stopped; echo $?)"
 setup 2.1.0; export STUB_RUNNING=2.0.1 STUB_PREFLIGHT_FAIL_AT=1; update

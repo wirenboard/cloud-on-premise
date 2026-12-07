@@ -568,6 +568,9 @@ keeps running, and only then switches it to the new version; if a check fails, t
 > From 2.0.x to 2.1.0, once: `git pull && make update` — the `make update` of 2.0.x does not download files.
 > Move a 1.x installation to 2.0.1 first.
 
+Before it stops the cloud, `make update` asks for confirmation; to run it without the question, e.g. from a
+script, use `make update CONFIRM=yes`.
+
 > 📖 How an update goes, which versions update and how to come from 1.x, what changes on the way to 2.1.0
 > and how to roll back are in [`RELEASE_NOTES_2.x_EN.md`](migration/RELEASE_NOTES_2.x_EN.md). Read it before updating.
 
