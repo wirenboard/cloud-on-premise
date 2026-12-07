@@ -115,7 +115,7 @@ jobs:
             # The same signal as update.sh: containers in a restart loop count as running.
             if [ -n "$(bash scripts/env.sh versions | tr -d '[:space:]')" ]; then
               echo "==> [3/4] Running 'make update' (this is what a user runs manually)"
-              make update
+              make update CONFIRM=yes
             else
               echo "==> [3/4] Nothing is running: 'make run'"
               make run
