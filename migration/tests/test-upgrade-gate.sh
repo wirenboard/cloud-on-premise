@@ -82,8 +82,10 @@ mkdir -p migration && cp "$ROOT/migration/upgrade.sh" migration/
 printf '2.1.0\n' > VERSION
 printf 'ABSOLUTE_SERVER=cloud.example.com\nINFLUXDB_TOKEN=x\n' > .env
 cp .env env.before
-out="$(PATH="/nonexistent-docker:$PATH" make upgrade 2>&1)"; rc=$?
+mkdir -p "$WORK/bin" && printf '#!/bin/sh\necho "$*" >> "%s/docker-calls"\nexit 1\n' "$WORK" > "$WORK/bin/docker" && chmod +x "$WORK/bin/docker"
+out="$(PATH="$WORK/bin:$PATH" make upgrade 2>&1)"; rc=$?
 check "make upgrade on files past 2.0.x refuses" "$([ $rc -ne 0 ] && echo 0 || echo 1)"
+check "before it touches Docker" "$(if [ -s "$WORK/docker-calls" ]; then echo 1; else echo 0; fi)"
 check "and sends 1.x through the 2.0.1 files back to make update" \
   "$(printf '%s' "$out" | grep -qF 'git checkout v2.0.1 && make upgrade && git checkout - && make update'; echo $?)"
 check "and leaves .env alone" "$(cmp -s .env env.before; echo $?)"
