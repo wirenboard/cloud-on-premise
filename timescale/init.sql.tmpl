@@ -368,6 +368,10 @@ BEGIN
     );
   END LOOP;
 
+  -- Indexes of 2.0.x that the queries no longer use.
+  EXECUTE format('DROP INDEX IF EXISTS public.%I', meas || '_topic_time_desc_idx');
+  EXECUTE format('DROP INDEX IF EXISTS public.%I', meas || '_host_topic_time_desc_idx');
+
   -- ALTER on a hypertable locks every chunk and a full ANALYZE takes minutes: touch only what differs.
   SELECT EXISTS (
     SELECT 1
@@ -758,5 +762,14 @@ BEGIN
   IF v_views IS NOT NULL THEN
     RAISE EXCEPTION 'views readable by organisation users have no security_barrier and leak other orgs'' rows: %', v_views
       USING HINT = 'ALTER VIEW ... SET (security_barrier = true), or REVOKE SELECT ON the view FROM views_reader.';
+  END IF;
+END$$;
+
+-- The guard lives only in the image CMD; a command: override would drop it silently.
+DO $$
+BEGIN
+  IF NOT 'wb_explain_guard' = ANY (string_to_array(replace(current_setting('shared_preload_libraries'), ' ', ''), ',')) THEN
+    RAISE EXCEPTION 'wb_explain_guard is not loaded: shared_preload_libraries is "%"', current_setting('shared_preload_libraries')
+      USING HINT = 'A command: override of the timescale service must keep -c shared_preload_libraries=timescaledb,wb_explain_guard.';
   END IF;
 END$$;
