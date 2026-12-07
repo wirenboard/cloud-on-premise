@@ -78,6 +78,7 @@ To roll back, restore the whole server snapshot or, for a copy of the volumes:
 - Every user signs in once more; controller web interface and SSH tabs opened through a tunnel need a reload.
 - Backend images are built on Debian 13: if emails stop going out with an SSL error, the mail server uses outdated encryption — update it or change `EMAIL_HOST`.
 - Grafana accounts broken by an email change are fixed with `docker compose exec -w /src backend uv run --no-dev ./manage.py fix_grafana_logins --apply`.
+- The TimescaleDB Toolkit extension is removed from the metrics database: Grafana panels using its functions (`time_weight`, `approx_percentile`, `stats_agg` and others) show an error after the update, and their queries need rewriting in plain SQL.
 
 ---
 
