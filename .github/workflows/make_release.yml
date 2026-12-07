@@ -35,8 +35,35 @@ jobs:
           fi
           echo "VERSION=$VERSION" >> "$GITHUB_OUTPUT"
 
-  retag-and-push:
+  # A missing source would leave part of the images retagged when fail-fast cancels the rest.
+  check-sources:
     needs: read-version
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - name: Log in to GHCR
+        uses: docker/login-action@v4
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Check every -testing image exists
+        env:
+          VERSION: ${{ needs.read-version.outputs.version }}
+          OWNER: ${{ github.repository_owner }}
+        run: |
+          missing=0
+          for image in wbc-backend wbc-worker wbc-agent-backend wbc-scheduler wbc-frontend wbc-tunnel wbc-tunnel-auth wbc-webssh wbc-timescale; do
+            ref="${REGISTRY}/${OWNER}/on-premise/${image}:${VERSION}-testing"
+            docker manifest inspect "$ref" >/dev/null || { echo "::error::$ref is missing"; missing=1; }
+          done
+          exit "$missing"
+
+  retag-and-push:
+    needs: [read-version, check-sources]
     runs-on: ubuntu-latest
     permissions:
       contents: read
