@@ -170,6 +170,10 @@ check-not-1x:
 # starting them here would migrate the database with no backup to roll back to.
 .PHONY: check-running-version
 check-running-version:
+	@docker info >/dev/null 2>&1 || { \
+		printf "$(RED)ERROR: Docker does not answer ('docker info' failed), so the containers and volumes here cannot be checked; nothing was changed.$(NC)\n"; \
+		printf "$(YELLOW)Run the command as a user with access to Docker.$(NC)\n"; \
+		exit 1; }
 	@bash scripts/env.sh compose-check
 	@running="$$(VERSION=$(VERSION) bash scripts/env.sh versions -a)"; \
 	if [ -n "$$running" ] && [ "$$running" != "$(VERSION)" ]; then \
