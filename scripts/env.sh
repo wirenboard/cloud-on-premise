@@ -18,7 +18,8 @@ COMPOSE_MIN="2.21.0"
 compose_version() { docker compose version --short 2>/dev/null | sed 's/^v//' | grep . || echo "(not found)"; }
 compose_recent() {
     local v; v="$(compose_version)"
-    [ -n "$v" ] && [ "$(printf '%s\n' "$COMPOSE_MIN" "$v" | sort -V | head -1)" = "$COMPOSE_MIN" ]
+    case "$v" in [0-9]*) ;; *) return 1 ;; esac
+    [ "$(printf '%s\n' "$COMPOSE_MIN" "$v" | sort -V | head -1)" = "$COMPOSE_MIN" ]
 }
 
 # Last assignment wins. Surrounding blanks and quotes go; a missing variable is an

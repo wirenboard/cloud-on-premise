@@ -17,7 +17,9 @@ cat > "$WORK/bin/docker" <<'STUB'
 #!/usr/bin/env bash
 echo "docker $*" >> "$STUB_LOG"
 images() { for v in $1; do printf 'ghcr.io/wirenboard/on-premise/wbc-backend:%s\n' "$v"; done; }
-[ "$1" = info ] && exit 0
+[ "$1" = info ] && exit "${STUB_INFO_RC:-0}"
+[ "$1" = inspect ] && { echo sha:old; exit 0; }
+[ "$1" = image ] && { echo "${STUB_RELEASE_IMAGE:-sha:old}"; exit 0; }
 if [ "$1" = volume ]; then
     case "$*" in *"project=case"*"volume=postgresData"*) [ -n "${STUB_VOLUME:-}" ] && echo "$STUB_VOLUME" ;; esac
     exit 0
@@ -31,7 +33,8 @@ fi
 shift
 [ -n "${STUB_CONFIG_RC:-}" ] && [ "$*" != "version --short" ] && exit 1
 case "$*" in
-    "version --short") echo "${STUB_COMPOSE:-2.29.7}" ;;
+    "version --short") [ -n "${STUB_NO_COMPOSE:-}" ] && exit 1; echo "${STUB_COMPOSE:-2.29.7}" ;;
+    "ps -aq") [ -n "${STUB_RUNNING:-}" ] && echo cid ;;
     "config --images") images "$STUB_FILES" ;;
     pull*) exit "${STUB_PULL_RC:-0}" ;;
     *preflight*)
@@ -59,7 +62,8 @@ setup() { # files version
     cd "$WORK/case" || exit 1
     : > "$STUB_LOG"; : > "$STUB_LOG.preflight"
     export STUB_FILES="$1"
-    unset STUB_RUNNING STUB_ALL STUB_VOLUME STUB_COMPOSE STUB_PULL_RC STUB_PREFLIGHT_FAIL_AT STUB_NO_DUMP STUB_CONFIG_RC
+    unset STUB_RUNNING STUB_ALL STUB_VOLUME STUB_COMPOSE STUB_PULL_RC STUB_PREFLIGHT_FAIL_AT STUB_NO_DUMP STUB_CONFIG_RC \
+        STUB_INFO_RC STUB_NO_COMPOSE STUB_RELEASE_IMAGE
 }
 
 update() { out="$(UPDATE_FILES_PULLED=1 MAKE=make-stub bash scripts/update.sh 2>&1)"; rc=$?; }
@@ -88,6 +92,10 @@ setup 2.1.0; export STUB_RUNNING=2.0.1 STUB_CONFIG_RC=1; guard
 check "refuses other containers when docker compose cannot read the config" "$([ $rc -ne 0 ] && said "the containers here are 2.0.1"; echo $?)"
 setup 2.1.0; export STUB_COMPOSE=2.20.3; guard
 check "refuses Docker Compose older than 2.21" "$([ $rc -ne 0 ] && said "older than 2.21.0"; echo $?)"
+setup 2.1.0; export STUB_NO_COMPOSE=1; guard
+check "refuses a server without Docker Compose" "$([ $rc -ne 0 ] && said "(not found)"; echo $?)"
+setup 2.1.0; export STUB_VOLUME=test_postgresData STUB_INFO_RC=1; guard
+check "refuses when Docker does not answer, not as a new server" "$([ $rc -ne 0 ] && said "Docker does not answer"; echo $?)"
 
 echo
 echo "make update refuses before it stops anything"
@@ -115,6 +123,18 @@ check "a preflight that fails again after the dump" \
     "$([ $rc -ne 0 ] && said "preflight check did not pass" && grep -q "make backup" "$STUB_LOG" && ! stopped; echo $?)"
 setup 2.1.0; export STUB_RUNNING=2.0.1 STUB_NO_DUMP=1; update
 check "a dump that was not written" "$([ $rc -ne 0 ] && said "dump was not written" && ! stopped; echo $?)"
+
+setup 2.1.0; mkdir .git; out="$(MAKE=make-stub bash scripts/update.sh 2>&1)"; rc=$?
+check "a clone git cannot read, instead of updating without git pull" \
+    "$([ $rc -ne 0 ] && said "git cannot read this clone" && ! grep -q "^make" "$STUB_LOG"; echo $?)"
+
+echo
+echo "leaves a current cloud alone"
+setup 2.1.0; export STUB_RUNNING=2.1.0; update
+check "the same version with the same images" \
+    "$([ $rc -eq 0 ] && said "already runs 2.1.0" && ! grep -q "make backup" "$STUB_LOG" && ! stopped; echo $?)"
+setup 2.1.0; export STUB_RUNNING=2.1.0 STUB_RELEASE_IMAGE=sha:new; update
+check "but switches it to new images of the same version" "$([ $rc -eq 0 ] && said "The cloud runs 2.1.0" && stopped; echo $?)"
 
 echo
 echo "and switches a running cloud"

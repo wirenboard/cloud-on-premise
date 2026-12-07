@@ -10,9 +10,11 @@ RED='\033[0;31m'; GREEN='\033[0;32m'; YELLOW='\033[0;33m'; NC='\033[0m'
 say() { printf "%b%s%b\n" "$2" "$1" "$NC"; }
 
 if [ -z "${UPDATE_FILES_PULLED:-}" ]; then
-    # A release unpacked inside another work tree (e.g. dotfiles in the home) is not its clone.
-    if [ "$(git rev-parse --show-toplevel 2>/dev/null)" != "$(pwd -P)" ]; then
+    if [ ! -e .git ]; then
         say "The files are not a git clone: updating to them as they are, without git pull." "$YELLOW"
+    elif ! top="$(git rev-parse --show-toplevel)" || [ "$top" != "$(pwd -P)" ]; then
+        say "ERROR: git cannot read this clone (see above); nothing was changed. Fix it, e.g. run 'make update' as the owner of the files." "$RED"
+        exit 1
     elif git symbolic-ref -q HEAD >/dev/null; then
         say "------ Release files: git pull ------" "$NC"
         git pull --ff-only || {
@@ -28,7 +30,8 @@ fi
 
 VERSION="$(tr -d '[:space:]' < VERSION)"
 KEEP_DUMPS=3
-BACKEND_WAIT="${BACKEND_WAIT:-1800}"
+# The backend start_period (30m) plus time for the services that wait for it.
+BACKEND_WAIT="${BACKEND_WAIT:-2400}"
 
 compose() { VERSION="$VERSION" docker compose "$@"; }
 export VERSION
@@ -101,6 +104,17 @@ compose pull || {
     say "ERROR: could not pull the $VERSION images; $running keeps running, nothing was switched." "$RED"
     exit 1
 }
+
+running_images() {
+    compose ps -aq | while IFS= read -r id; do docker inspect -f '{{.Image}}' "$id"; done | LC_ALL=C sort -u
+}
+release_images() {
+    compose config --images | while IFS= read -r image; do docker image inspect -f '{{.Id}}' "$image"; done | LC_ALL=C sort -u
+}
+if [ "$running" = "$VERSION" ] && [ "$(running_images)" = "$(release_images)" ]; then
+    say "The cloud already runs $VERSION with its images; nothing to update. A changed .env takes 'make restart'." "$GREEN"
+    exit 0
+fi
 
 # The backend of the new version checks the data its migrations need, read-only; migrate repeats it before the first migration.
 preflight() {
