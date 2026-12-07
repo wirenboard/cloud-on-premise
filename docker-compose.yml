@@ -348,7 +348,8 @@ services:
     logging: *default-logging
     user: "0:0"
     restart: "no"
-    entrypoint: ["/bin/sh", "-ec", "chown nobody:nogroup /branding && chmod 755 /branding"]
+    # Exits 0 even if chown fails (userns-remap, NFS root_squash): the backend waits for it, logos are not worth the outage.
+    entrypoint: ["/bin/sh", "-c", "chown nobody:nogroup /branding && chmod 755 /branding || echo 'WARNING: could not hand ./branding to nobody; logos uploaded in the admin will not be saved' >&2"]
     volumes:
       - ./branding:/branding
 
