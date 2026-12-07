@@ -81,4 +81,5 @@ EXPOSE 5432
 STOPSIGNAL SIGINT
 ENTRYPOINT ["/docker-entrypoint.sh"]
 # The guard sees only server-logged messages.
-CMD ["postgres", "-c", "shared_preload_libraries=timescaledb,wb_explain_guard", "-c", "log_min_messages=warning"]
+# telemetry_level overrides the basic level that 000_install_timescaledb.sh writes into postgresql.conf.
+CMD ["postgres", "-c", "shared_preload_libraries=timescaledb,wb_explain_guard", "-c", "log_min_messages=warning", "-c", "timescaledb.telemetry_level=off"]
