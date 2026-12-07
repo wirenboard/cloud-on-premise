@@ -126,6 +126,25 @@ preflight() {
 }
 preflight
 
+# The only question of the update: everything before it changes nothing, everything after it stops the cloud.
+confirm() {
+    case "${CONFIRM:-}" in yes|YES|y|1) return 0 ;; esac
+    echo
+    say "The checks passed. Next: a dump of the database, then $running stops and $VERSION starts;" "$YELLOW"
+    say "users and controllers lose access for a few minutes. A rollback needs a copy of the volumes" "$YELLOW"
+    say "taken before this point (migration/RELEASE_NOTES_2.x.md, section \"Откат\" / \"Rolling back\")." "$YELLOW"
+    if [ ! -t 0 ]; then
+        say "Not a terminal: nothing was changed. Run 'make update CONFIRM=yes' to update unattended." "$RED"
+        exit 1
+    fi
+    printf "Stop the cloud and update to %s now? [y/N] " "$VERSION"
+    read -r answer
+    case "$answer" in y|Y|yes|YES) return 0 ;; esac
+    say "Cancelled; $running keeps running, nothing was changed." "$YELLOW"
+    exit 0
+}
+confirm
+
 # Thinned only within one version: make backup dumps and an older version's last dumps stay.
 ts="$(date +%Y%m%d-%H%M%S)"
 BACKUP_TS="$ts" "$MAKE" backup
