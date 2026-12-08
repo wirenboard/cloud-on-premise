@@ -1,6 +1,8 @@
 # Wiren Board Cloud On-Premise
 
 > ⚠️ By using this repository or downloading Docker images, you accept the terms of the license agreement (see the LICENSE file).
+>
+> The metrics database (the `wbc-timescale` image) contains TimescaleDB, part of which is distributed under the [Timescale License](https://github.com/timescale/timescaledb/blob/main/tsl/LICENSE-TIMESCALE); under this license, modifying the schema of the metrics database is prohibited.
 
 ---
 
@@ -72,6 +74,8 @@ your-domain.com
 *.apps.your-domain.com
 ```
 
+> Only A records (IPv4) are needed. Do not create AAAA records for these names.
+
 These cover the required subdomains:
 
 ```text
@@ -141,7 +145,15 @@ Otherwise, you must obtain a new certificate.
 
 > ⚠️ `make check-certs` validates this list and refuses to start the cloud if a domain is missing. In particular, a certificate without `*.apps.your-domain.com` fails the check.
 
-Place `fullchain.pem` and `privkey.pem` in the `./tls` directory or set the `TLS_CERTS_PATH` environment variable.
+Put `fullchain.pem` and `privkey.pem` into the `./tls` directory or set another directory in `TLS_CERTS_PATH`.
+Certbot saves the certificate to `/etc/letsencrypt/live/your-domain.com/`, which only root can read, so copy the
+files. Run the commands from the cloud directory, which appears at
+[Application Deployment](#-application-deployment):
+
+```bash
+sudo cp /etc/letsencrypt/live/your-domain.com/fullchain.pem /etc/letsencrypt/live/your-domain.com/privkey.pem tls/
+sudo chown "$USER" tls/*.pem
+```
 
 #### Certificate renewal
 
@@ -150,18 +162,19 @@ Let's Encrypt certificates are valid for 90 days. Traefik reads the certificate 
 otherwise the cloud keeps serving the expired certificate even though the new one is already on disk.
 
 Only Traefik has to re-read the certificate, the rest of the stack can keep serving — that is what
-`make reload-certs` does. If the certificate is issued through certbot, put it into its hook and
-renewal stays fully automatic:
+`make reload-certs` does. After every renewal copy the new files into `./tls` (see above) and run:
 
 ```bash
-sudo certbot renew --deploy-hook "cd /path/to/cloud-on-premise && make reload-certs"
+make reload-certs
 ```
 
-Renewing by hand once:
+A certificate issued with `--manual`, as in the [example below](#-manual-wildcard-certificate-setup-example), certbot
+does not renew on its own: every renewal needs new TXT records, that is, issuing it again. certbot renews
+automatically with the DNS plugin of your provider (`certbot-dns-*`); then the renewal hook copies the files and
+applies the certificate:
 
 ```bash
-sudo certbot renew
-make reload-certs
+sudo certbot renew --deploy-hook 'cp "$RENEWED_LINEAGE/fullchain.pem" "$RENEWED_LINEAGE/privkey.pem" /path/to/cloud-on-premise/tls/ && cd /path/to/cloud-on-premise && make reload-certs'
 ```
 
 > The command checks the new certificate first (`make check-certs`) and only then restarts Traefik —
@@ -211,7 +224,9 @@ To replace the logo and icons, place your files in that directory with the exact
 
 Sizes are not validated automatically: a file with wrong proportions is served as is and may render incorrectly.
 
-You can also replace only some of these files.
+You can also replace only some of these files. The files can also be uploaded in the backend admin under "Settings → Branding": they are saved to the same `branding/` directory.
+
+On every start of the stack the `branding/` directory is handed to the `nobody` user the backend saves uploaded files as. So put and replace files by hand with `sudo`, for example `sudo cp logo.svg branding/`, or upload them in the admin.
 
 If the project is already running, restart the stack after replacing the files:
 
@@ -222,7 +237,7 @@ make restart
 Besides the assets, you can override the product name, links, and color shown in the web UI and the web console. Uncomment and fill in these variables in `.env`:
 
 ```text
-SERVICE_NAME       — product name: UI texts and the browser tab title (default: "Wiren Board Cloud")
+SERVICE_NAME       — product name while the cloud does not respond, in the metrics dashboards and in the web console while the admin field is empty (default: "Wiren Board Cloud")
 SERVICE_STATUS_URL — your service status page link (not set or empty — the status link is hidden)
 SERVICE_DOCS_URL   — documentation link (not set — Wiren Board wiki; empty — the docs link is hidden)
 SERVICE_DOCS_URL_EN — documentation link for the English interface (not set — SERVICE_DOCS_URL is used, and if that is not set either — the English Wiren Board wiki)
@@ -234,21 +249,28 @@ FOOTER_SITE_LABEL_EN — caption of that link for English (default: "Wiren Board
 
 If the variables are not set, the Wiren Board defaults are used. Restart the stack after changing `.env`: `make restart`.
 
+The product name and color can also be set without a restart, in the backend admin under "Settings → Branding". The web console picks them up within a minute, and the new values show after a page reload; `SERVICE_NAME` and `PRIMARY_COLOR` from `.env` apply while the admin field is empty. On an update from 2.0.x these values are copied from `.env` to the admin once, so change the name and color there after the update.
+
 ### Controller map
 
-The map background is served by the CARTO service and requires an API key. Get one at https://carto.com/basemaps/apikey and put it into `.env`:
+The map background is served by the CARTO service and requires an API key. Get one at https://carto.com/basemaps/apikey and set it in the backend admin under "Settings → Maps". Without a key the maps and the address search are hidden in the interface. The key is not checked on save: an installation without internet access cannot reach CARTO. Tiles are fetched by the user's browser, so the browser needs access to `*.basemaps.cartocdn.com`.
 
-```
-CARTO_API_KEY="..."
-```
-
-Without a key the map shows blank tiles with an "API KEY REQUIRED" label instead of the basemap. Tiles are fetched by the user's browser, so the browser needs access to `*.basemaps.cartocdn.com`. Restart the stack after changing `.env`: `make restart`.
+On an update from 2.0.x, the key from `CARTO_API_KEY` in `.env` moves to the admin once.
 
 ---
 
 ## 🚀 Application Deployment
 
-> To run the application you will need Docker Compose v2 (check: `docker compose version`).
+You need Docker with Docker Compose 2.21 or newer ([installing Docker](https://docs.docker.com/engine/install/),
+check: `docker compose version`) and `make`. Install `make` and download the cloud files:
+
+```bash
+sudo apt install make
+git clone https://github.com/wirenboard/cloud-on-premise.git
+cd cloud-on-premise
+```
+
+Run every command below from this directory.
 
 ### 1. Configure Environment Variables
 
@@ -287,12 +309,6 @@ enough to know the following:
 
 ### 2. Automatic Initialization and Launch
 
-Install `make` if it is not already installed:
-
-```bash
-apt install make
-```
-
 Then run:
 
 ```bash
@@ -300,6 +316,8 @@ make run
 ```
 
 ✅ Your cloud is now ready.
+
+> 💡 In `docker compose ps -a` the `timescale-init` and `branding-init` services stay `Exited (0)`: they are one-off start-up tasks, this is expected.
 
 ---
 
@@ -429,6 +447,15 @@ skips it.
 If you want to use your own private and public JWT keys, place `private.pem` and `public.pem` in
 the `jwt` directory in the project root — otherwise they are generated automatically.
 
+### Email and proxy
+
+| Variable | What it sets |
+|---|---|
+| `EMAIL_FALLBACK_URLS` | Backup mail servers, comma-separated (`smtp+tls://user:password@host:587` or `smtp+ssl://…:465`): an email goes through the next one when the main `EMAIL_HOST` does not take it |
+| `HTTPS_PROXY`, `NO_PROXY` | Proxy for the cloud's outbound HTTPS requests and your exceptions from it; the cloud services reach each other past the proxy |
+
+Defaults are in [`.env.example`](.env.example).
+
 ### Background task performance
 
 The cloud spreads background work across four queues, each with its own worker and its own
@@ -509,16 +536,17 @@ Run all commands from the repo root.
 | `make check-certs`       | Check certificate availability and validity                  |
 | `make generate-env`      | Generate missing tokens/secrets                              |
 | `make generate-jwt`      | Generate or update JWT keys                                  |
+| `make generate-s3-keys`  | Generate the file storage keys if `.env` has none            |
 | `make generate-tunnel-token`  | Generate token for SSH/HTTP tunnels                     |
 | `make generate-django-secret` | Generate Django SECRET_KEY                              |
 | `make run`               | Full launch cycle (generate-env, cert check, build and start containers) |
 | `make run-no-cert-check` | Same without the TLS certificate check (not recommended)     |
-| `make stop`              | Stop containers                                              |
+| `make stop`              | Stop containers without removing them                        |
 | `make restart`           | Restart containers (with the cert check)                     |
-| `make update`            | Stop containers, update images, rebuild and restart. It also prunes unused images and **every stopped container on the host** — mind that if the server is shared |
+| `make update`            | Update the running cloud to the latest release: `git pull`, checks, images, database dump, switch, see "Updating" |
 | `make reload-certs`      | Apply a renewed certificate: validate it and restart Traefik only |
 | `make update-geoip`      | Refresh the session geolocation database |
-| `make upgrade`           | 1.x → 2.x upgrade: checks while the cloud runs, then backup, stop, migrate, start |
+| `make upgrade`           | 1.x → 2.0.1 upgrade with the v2.0.1 files, see `migration/RELEASE_NOTES_2.x_EN.md` |
 | `make fix-users MODE=…`  | Run migration_doctor (`scan` / `auto` / `resolve` / `dump` / `apply`) |
 | `make backup`            | Back up PostgreSQL (+ InfluxDB if running) into `./backups`  |
 
@@ -528,8 +556,7 @@ Run all commands from the repo root.
 # First launch (environment initialization and container startup)
 make run
 
-# Update the project to the latest state: git pull fetches the new version, make update pulls its images
-git pull
+# Update the cloud to a new release: files, images, switch (see "Updating")
 make update
 
 # Validate environment variables
@@ -539,30 +566,32 @@ make check-env
 make help
 ```
 
+> A `docker compose` command run by hand does not know the image version: pass it from the `VERSION` file, e.g.
+> `VERSION=$(cat VERSION) docker compose ps`. Without it compose warns 'The "VERSION" variable is not set'.
+
 ---
 
-## ⬆️ Upgrading from 1.x to 2.0
+## ⬆️ Updating
 
-Release **2.0** is incompatible with 1.x, but **no user data is deleted** — it is migrated in
-place. The key change: **the email becomes the login** — it is mandatory, unique, and must match
-the account name. The new schema requires this but does not repair the data itself, so the
-database has to be put in order before the migration — that is what `make upgrade` does.
-
-The upgrade runs as a single command:
+Update from the installation directory while the cloud is running:
 
 ```bash
-git pull
-make upgrade
+make update
 ```
 
-It runs its checks while the cloud keeps serving and changes nothing until all of them pass,
-then asks for confirmation and only after that begins the downtime.
+`make update` downloads the files of the new release, checks the data and dumps the database while the cloud
+keeps running, and only then switches it to the new version; if a check fails, the cloud stays as it was.
+During the update the images of both versions and the database dump are on disk at once, so `make update` does not
+start with less than 6 GB free.
 
-> 📖 Migration conditions, resolving account conflicts, the expected downtime and the rollback
-> procedure are in [`RELEASE_NOTES_2.0_EN.md`](migration/RELEASE_NOTES_2.0_EN.md). Read it **before**
-> starting the upgrade: it also covers what to decide in advance (the metrics retention period,
-> for one).
+> From 2.0.x to 2.1.0, once: `git pull && make update` — the `make update` of 2.0.x does not download files.
+> Move a 1.x installation to 2.0.1 first.
 
+Before it stops the cloud, `make update` asks for confirmation; to run it without the question, e.g. from a
+script, use `make update CONFIRM=yes`.
+
+> 📖 How an update goes, which versions update and how to come from 1.x, what changes on the way to 2.1.0
+> and how to roll back are in [`RELEASE_NOTES_2.x_EN.md`](migration/RELEASE_NOTES_2.x_EN.md). Read it before updating.
 
 ---
 
@@ -608,6 +637,10 @@ Value: some_token_1
 ```
 
 Add the record on your DNS server.
+
+For the name `_acme-challenge.your-domain-name.com` Certbot asks for a record twice, with different values: for
+`your-domain-name.com` and for `*.your-domain-name.com`. Add the second value next to the first one instead of
+replacing it; `dig` must show both. That makes five TXT values on four names.
 
 Without closing the terminal, check in another window that the record is live:
 
@@ -677,7 +710,7 @@ Certbot saves the certificate to:
 ### Verify RSA Key
 
 ```bash
-openssl rsa -in /etc/letsencrypt/live/$DOMAIN_NAME/privkey.pem -check -noout
+sudo openssl rsa -in /etc/letsencrypt/live/$DOMAIN_NAME/privkey.pem -check -noout
 ```
 
 ---

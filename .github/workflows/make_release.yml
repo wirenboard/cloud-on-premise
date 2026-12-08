@@ -35,8 +35,35 @@ jobs:
           fi
           echo "VERSION=$VERSION" >> "$GITHUB_OUTPUT"
 
-  retag-and-push:
+  # A missing source would leave part of the images retagged when fail-fast cancels the rest.
+  check-sources:
     needs: read-version
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - name: Log in to GHCR
+        uses: docker/login-action@v4
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Check every -testing image exists
+        env:
+          VERSION: ${{ needs.read-version.outputs.version }}
+          OWNER: ${{ github.repository_owner }}
+        run: |
+          missing=0
+          for image in wbc-backend wbc-worker wbc-agent-backend wbc-scheduler wbc-frontend wbc-tunnel wbc-tunnel-auth wbc-webssh wbc-timescale; do
+            ref="${REGISTRY}/${OWNER}/on-premise/${image}:${VERSION}-testing"
+            docker manifest inspect "$ref" >/dev/null || { echo "::error::$ref is missing"; missing=1; }
+          done
+          exit "$missing"
+
+  retag-and-push:
+    needs: [read-version, check-sources]
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -44,14 +71,15 @@ jobs:
     strategy:
       matrix:
         include:
-          - { image: wbc-backend,       repo: cloud-backend }
-          - { image: wbc-worker,        repo: cloud-backend }
-          - { image: wbc-agent-backend, repo: cloud-backend }
-          - { image: wbc-scheduler,     repo: cloud-backend }
-          - { image: wbc-frontend,      repo: cloud-frontend }
-          - { image: wbc-tunnel,        repo: cloud-tunnel }
-          - { image: wbc-tunnel-auth,   repo: cloud-tunnel }
-          - { image: wbc-webssh,        repo: cloud-webssh }
+          - { image: wbc-backend }
+          - { image: wbc-worker }
+          - { image: wbc-agent-backend }
+          - { image: wbc-scheduler }
+          - { image: wbc-frontend }
+          - { image: wbc-tunnel }
+          - { image: wbc-tunnel-auth }
+          - { image: wbc-webssh }
+          - { image: wbc-timescale }
     steps:
       - name: Log in to GHCR
         uses: docker/login-action@v4
@@ -61,8 +89,6 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Retag and push image ${{ matrix.image }}
-        env:
-          GH_TOKEN: ${{ secrets.GHCR_TOKEN }}
         run: |
           VERSION=${{ needs.read-version.outputs.version }}
           IMAGE=${{ matrix.image }}
@@ -78,16 +104,6 @@ jobs:
           docker tag "$SOURCE_IMAGE" "$LATEST_IMAGE"
           docker push "$TARGET_IMAGE"
           docker push "$LATEST_IMAGE"
-
-          SHA=$(gh api "repos/${{ github.repository_owner }}/${{ matrix.repo }}/branches/onprem-release/${VERSION}" --jq .commit.sha 2>/dev/null || true)
-          if [[ -n "$SHA" ]]; then
-            SHA_IMAGE="${REGISTRY}/${{ github.repository_owner }}/on-premise/${IMAGE}:${SHA}"
-            echo "Tagging $SHA_IMAGE"
-            docker tag "$SOURCE_IMAGE" "$SHA_IMAGE"
-            docker push "$SHA_IMAGE"
-          else
-            echo "::warning::${{ matrix.repo }} has no onprem-release/${VERSION} branch — skipping sha tag for ${IMAGE}"
-          fi
 
   sbom:
     needs: [read-version, retag-and-push]
@@ -137,8 +153,8 @@ jobs:
             VERSION
             CHANGELOG.md
             CHANGELOG_EN.md
-            migration/RELEASE_NOTES_2.0.md
-            migration/RELEASE_NOTES_2.0_EN.md
+            migration/RELEASE_NOTES_2.x.md
+            migration/RELEASE_NOTES_2.x_EN.md
             LICENSE
             README.md
             README_EN.md
@@ -149,7 +165,6 @@ jobs:
             traefik/**
             jwt/**
             scripts/**
-            timescale/**
             telegraf/**
             grafana/**
             migration/upgrade.sh

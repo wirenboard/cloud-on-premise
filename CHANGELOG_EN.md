@@ -2,6 +2,53 @@
 
 All notable changes to this project are documented in this file.
 
+## [2.1.0] - 2026-12-08
+
+### License
+
+- The license agreement (`LICENSE`) is extended: the metrics database contains TimescaleDB, part of which is distributed under the Timescale License, and under this license modifying the schema of the metrics database is prohibited. By updating you accept the new edition.
+
+### Security
+
+- Updated Traefik 3.7.16, Grafana 12.4.14, Redis 7.4.12, PostgreSQL 17.11 and TimescaleDB 2.30.2 in the metrics database, Django 5.2 LTS and dependencies; backend images are built on Debian 13 and without the vulnerable brotli library.
+- A Grafana user can no longer run code on the metrics database server or learn other organisations' data through query errors, database statistics and EXPLAIN.
+- Tunnels: an agent can no longer pose as another controller, a controller page can no longer call the cloud API as the visitor, an access key works only on the address of its own tunnel, and a user removed from an organisation or deactivated loses access at once. The Grafana password reset and its `/metrics` are closed from outside.
+- Accounts: guessing a password or a 2FA code locks the sign-in and emails the owner, admin sign-in with 2FA always asks for the code, password changes are rate-limited, an email change requires the password and notifies the old address, a password or email change ends all sessions, and accepting an invitation no longer signs in to an existing account without the password and 2FA. Admin session and CSRF cookies are sent only over HTTPS.
+- A serial number no longer tells whether someone else's controller exists in the cloud; diagnostic archives are no longer in a public bucket; CSV export escapes formulas; the web interface answers only at `https://${ABSOLUTE_SERVER}` and does not open in a frame on other sites.
+
+### Fixed
+
+- A tunnel did not recover after the cloud dropped its connection, and the controller web interface through a tunnel threw the user back to sign-in because of a foreign cookie on the parent domain.
+- Metrics were lost: Telegraf dropped a batch because of an extra tag or a NUL character, and controllers with an agent older than 1.8.1 lost them for about three hours after the MQTT broker on them restarted.
+- A controller with an agent older than 1.4.2, deleted from the cloud and added again, did not get its activation link.
+- The graphs on the controller page did not move on: they showed the hour before the page was opened, and a loading failure popped up as an error every minute.
+- The admin panel could not save an organisation with about 480 or more controllers.
+- Controller services stayed after the controller was deleted from the cloud, and the organisation that added it next saw someone else's services. The leftover services are removed during the update.
+- An email change broke the user's Grafana sign-in, and organisations created at the same time left excess Grafana organisations. The excess organisations are removed during the update; the `fix_grafana_logins` command repairs the broken accounts.
+- The web console did not download or upload files with Cyrillic names.
+- `make update` removed all stopped containers on the server, those of other projects included.
+- The `.env` check demanded `EMAIL_HOST_USER` and `EMAIL_HOST_PASSWORD`, though a mail relay that accepts mail by IP works without them: they may now be left out.
+- Minor issues: the "500 Server error" screen after a backend restart stayed until the page was reloaded, a member of an organisation with required 2FA and no 2FA enabled could not leave it, a double click sent several invitations, controller search broke on special characters, emails called the product Wiren Board Cloud instead of the name set in the admin panel, the onboarding steps were not translated, and the backend log was flooded with license service tracebacks and GeoIP warnings.
+
+### Changed
+
+- `make update` downloads the release files and images itself, dumps the main database before stopping the cloud, and fails when the new version does not come up. 2.1.0 updates from 2.0.0 and 2.0.1; logins that differ only by letter case stop the update before the cloud stops and the database changes. Docker Compose 2.21 or newer is required.
+- `make run` and `make restart` refuse while the server has containers of another version of the cloud, or a database volume without containers that another or an unknown version ran last; `make stop` no longer removes containers; `make update` removes the previous version's images once the new one runs.
+- The MinIO file storage is replaced with SeaweedFS on a separate docker network `<DOCKER_NET_NAME>_storage`, with no files carried over from MinIO; the update writes random keys to `.env` for an unset `MINIO_ROOT_USER` and `MINIO_ROOT_PASSWORD`.
+- Logo, icons, the CARTO map key, invitation email texts and interface languages are set in the admin panel, and the update moves the `.env` values there; the name and colour from the admin panel apply to the web console too. The `branding/` directory is handed to the `nobody` user on every start.
+- The web console terminal returns to the same session after a connection drop; the web console and tunnels see the user's real IP address, not the proxy's; a tunnel opening error names the cause.
+- Interface fonts are bundled, Google Fonts is not needed; address search does not send the Wiren Board email to the OpenStreetMap service; the metrics database sends no telemetry to Timescale.
+- The TimescaleDB Toolkit extension is removed from the metrics database: Grafana panels using its functions (`time_weight`, `approx_percentile` and others) need rewriting in plain SQL.
+- Metrics are compressed after 5 days instead of 7, and compression and removal of old metrics run at night (05:00 and 01:00 UTC); a long Grafana query no longer fails the update.
+- The outdated agent banner names the controller release metrics need (wb-2507 or newer) and links to the software update guide.
+- Password reset and 2FA emails come in the user's language; the controller export holds up to 5000 rows and the agent's last contact time.
+
+### Added
+
+- Metrics sending interval per controller: from 60 to 240 seconds.
+- An email to the owner on sign-in from a new device.
+- Fallback mail servers `EMAIL_FALLBACK_URLS`, proxy `HTTPS_PROXY` and `NO_PROXY` in `.env`.
+
 ## [2.0.1] - 2026-09-30
 
 ### Fixed
@@ -21,7 +68,7 @@ All notable changes to this project are documented in this file.
 
 ## [2.0.0] - 2026-08-20
 
-> Breaking release. See [`RELEASE_NOTES_2.0_EN.md`](migration/RELEASE_NOTES_2.0_EN.md) for the
+> Breaking release. See [`RELEASE_NOTES_2.x_EN.md`](migration/RELEASE_NOTES_2.x_EN.md) for the
 > upgrade procedure.
 
 ### Added
