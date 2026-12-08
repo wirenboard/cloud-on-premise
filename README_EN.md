@@ -14,7 +14,7 @@ Documentation for setting up and deploying Wiren Board Cloud in an On-Premise en
 - OS: Linux (Ubuntu 24)
 - CPU: 2 Cores
 - RAM: 6GB
-- HDD: 20GB
+- HDD: 30GB
 
 ### Recommended System Requirements:
 - OS: Linux (Ubuntu 24)
@@ -584,7 +584,8 @@ keeps running, and only then switches it to the new version; if a check fails, t
 During the update the images of both versions and the database dump are on disk at once, so `make update` does not
 start with less than 6 GB free.
 
-> From 2.0.x to 2.1.0, once: `git pull && make update` — the `make update` of 2.0.x does not download files.
+> From 2.0.x to 2.1.0, once: `git pull && make update` — the `make update` of 2.0.x does not download files,
+> and without `git pull` it restarts the cloud on the old files at once, with no checks, confirmation or database dump.
 > Move a 1.x installation to 2.0.1 first.
 
 Before it stops the cloud, `make update` asks for confirmation; to run it without the question, e.g. from a
