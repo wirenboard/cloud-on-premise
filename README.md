@@ -15,7 +15,7 @@
 - OS: Linux(Ubuntu 24)
 - CPU: 2 Cores
 - RAM: 6GB
-- HDD: 30GB
+- HDD: 20GB
 
 ### Рекомендуемые системные требования:
 

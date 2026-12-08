@@ -14,7 +14,7 @@ Documentation for setting up and deploying Wiren Board Cloud in an On-Premise en
 - OS: Linux (Ubuntu 24)
 - CPU: 2 Cores
 - RAM: 6GB
-- HDD: 30GB
+- HDD: 20GB
 
 ### Recommended System Requirements:
 - OS: Linux (Ubuntu 24)
