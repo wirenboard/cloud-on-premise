@@ -2,7 +2,7 @@
 
 All notable changes to this project are documented in this file.
 
-## [2.1.0] - 2026-12-01
+## [2.1.0] - 2026-12-08
 
 ### License
 
