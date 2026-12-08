@@ -28,7 +28,9 @@ first start a stopped one with its own files — `git checkout v<version> && mak
 
 ### Which versions
 
-2.1.0 is updated to from 2.0.0 and 2.0.1. Move a 1.x installation to 2.0.1 first with
+2.1.0 is updated to from 2.0.0 and 2.0.1, once with `git pull && make update`: the `make update` of 2.0.x does not
+download files, and without `git pull` it restarts the cloud on the old files at once, with no checks, confirmation
+or database dump. Move a 1.x installation to 2.0.1 first with
 `make upgrade` of release 2.0.1 (section "From 1.x" below).
 
 ### From 1.x
