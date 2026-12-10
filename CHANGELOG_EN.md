@@ -32,7 +32,7 @@ All notable changes to this project are documented in this file.
 
 ### Changed
 
-- `make update` downloads the release files and images itself, dumps the main database before stopping the cloud, and fails when the new version does not come up. 2.1.0 updates from 2.0.0 and 2.0.1; logins that differ only by letter case stop the update before the cloud stops and the database changes. Docker Compose 2.21 or newer is required.
+- `make update` downloads the release files and images itself (from 2.0.0 and 2.0.1, update once with `git pull && make update`: `make update` of those versions does not download the files), dumps the main database before stopping the cloud, and fails when the new version does not come up. 2.1.0 updates from 2.0.0 and 2.0.1; logins that differ only by letter case stop the update before the cloud stops and the database changes. Docker Compose 2.21 or newer is required.
 - `make run` and `make restart` refuse while the server has containers of another version of the cloud, or a database volume without containers that another or an unknown version ran last; `make stop` no longer removes containers; `make update` removes the previous version's images once the new one runs.
 - The MinIO file storage is replaced with SeaweedFS on a separate docker network `<DOCKER_NET_NAME>_storage`, with no files carried over from MinIO; the update writes random keys to `.env` for an unset `MINIO_ROOT_USER` and `MINIO_ROOT_PASSWORD`.
 - Logo, icons, the CARTO map key, invitation email texts and interface languages are set in the admin panel, and the update moves the `.env` values there; the name and colour from the admin panel apply to the web console too. The `branding/` directory is handed to the `nobody` user on every start.

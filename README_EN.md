@@ -145,6 +145,8 @@ Otherwise, you must obtain a new certificate.
 
 > ⚠️ `make check-certs` validates this list and refuses to start the cloud if a domain is missing. In particular, a certificate without `*.apps.your-domain.com` fails the check.
 
+> ⚠️ The certificate key must be RSA: `make check-certs` matches the certificate to the key with `openssl rsa` and does not accept an ECDSA key. Certbot 2.0 and newer issues ECDSA by default, so pass `--key-type rsa` when issuing or reissuing.
+
 Put `fullchain.pem` and `privkey.pem` into the `./tls` directory or set another directory in `TLS_CERTS_PATH`.
 Certbot saves the certificate to `/etc/letsencrypt/live/your-domain.com/`, which only root can read, so copy the
 files. Run the commands from the cloud directory, which appears at
@@ -735,7 +737,7 @@ TRAEFIK_EXTERNAL_PORT=127.0.0.1:8443
 
 ### 2. Proxy via an External Web Server
 
-> ⚠️ **The `agent.*` subdomain uses mutual TLS (mTLS): the controller presents a hardware client certificate that Traefik verifies.**
+> ⚠️ **The `agent.*` and `metrics-ingest.*` subdomains use mutual TLS (mTLS): the controller presents a hardware client certificate that Traefik verifies.**
 > Standard L7 proxying (where Nginx terminates TLS) **does not forward the client certificate**, which breaks controller authentication.
 > Therefore, all on-premise traffic must use **L4 TCP passthrough** via the `stream` module — Nginx forwards the raw TCP connection and Traefik handles TLS termination and mTLS verification itself.
 
@@ -793,7 +795,7 @@ server {
 
 #### Case C: External Traefik (TCP passthrough)
 
-If another Traefik already sits in front of the cloud (e.g. an edge reverse proxy in a DMZ), route traffic by SNI at L4 and **always with `passthrough`** — for the same reason as Nginx above: the external Traefik must not terminate TLS, otherwise the controllers' mTLS authentication on `agent.*` breaks.
+If another Traefik already sits in front of the cloud (e.g. an edge reverse proxy in a DMZ), route traffic by SNI at L4 and **always with `passthrough`** — for the same reason as Nginx above: the external Traefik must not terminate TLS, otherwise the controllers' mTLS authentication on `agent.*` and `metrics-ingest.*` breaks.
 
 Unlike the Nginx examples, the external proxy must forward **all three entry points** of the cloud, not just 443:
 
@@ -865,7 +867,7 @@ where `<cloud-host>` is the address of the on-premise cloud server, and `your-do
 
 > The rule matches the same hosts your cloud's wildcard certificate covers (see the "TLS Certificates" section): `your-domain.com` itself, any first-level subdomain (`app.`, `agent.`, `ssh.`, `http.`, etc.), per-controller `<id>.http.`/`<id>.ssh.`, and `<serial>-<port>.apps.`. Substitute your own `ABSOLUTE_SERVER` domain for `your-domain.com`.
 
-> If you only need to expose controller traffic through the external proxy, keeping the cloud web interface unreachable from outside, narrow the regexp down to `agent.your-domain.com` and the per-controller `<id>.http.`/`<id>.ssh.` hosts.
+> If you only need to expose controller traffic through the external proxy, keeping the cloud web interface unreachable from outside, narrow the regexp down to `agent.your-domain.com`, `metrics-ingest.your-domain.com` (controller metrics) and the per-controller `<id>.http.`/`<id>.ssh.` hosts.
 
 > If the external Traefik runs on the same server as the cloud, additionally move the cloud's internal Traefik to a local port via `TRAEFIK_EXTERNAL_PORT` (see the top of this section) and proxy to `127.0.0.1` so the ports do not conflict.
 

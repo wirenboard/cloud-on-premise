@@ -147,7 +147,7 @@ when `EMAIL_ENABLED=True` is set explicitly (the variable is mandatory since 2.0
 |---------|-----------|--------|------|-----------|
 | Web access | Operator's browser | Traefik | 443 | **inbound** |
 | Agent API | **WB controller** | Traefik → agent_backend (`agent.your-domain.com`) | 443 | **inbound, mTLS** (controller client certificate) |
-| Controller metrics | **WB controller** | Traefik → telegraf (`metrics-ingest.your-domain.com`) | 443 | **inbound, mTLS** (agent ≤ 1.6.14 only, see §6) |
+| Controller metrics | **WB controller** | Traefik → telegraf (`metrics-ingest.your-domain.com`) | 443 | **inbound, mTLS** (`wb-cloud-agent` 1.7.0 or newer, see §6) |
 | Metrics dashboards | Operator's browser | Traefik → Grafana (`metrics.your-domain.com`) | 443 | inbound |
 | Controller tunnels | **WB controller** | tunnel (FRP) | 7107 | **inbound** (the controller dials in to the cloud) |
 | Tunnel dashboard | Admin's browser | tunnel | 7501 | inbound (opt., see §7) |
@@ -185,8 +185,8 @@ port published); controllers deliver metrics to **Telegraf** behind Traefik:
 `https://metrics-ingest.your-domain.com` (mTLS), and user dashboards are served
 by **Grafana**: `https://metrics.your-domain.com` (browser, port 443).
 
-> ⚠️ Sending metrics FROM controllers is supported only with `wb-cloud-agent`
-> ≤ 1.6.14; newer agents do not send controller metrics to the On-Premise cloud.
+> ⚠️ A controller sends metrics starting from `wb-cloud-agent` 1.7.0;
+> controllers on an older agent do not send metrics to the On-Premise cloud.
 
 ## 7. Firewall rules
 
